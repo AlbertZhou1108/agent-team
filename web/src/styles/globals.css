@@ -1033,23 +1033,45 @@ button {
   align-items: center;
   justify-content: center;
   border-radius: var(--component-chip-radius);
-  border: 1px solid color-mix(in oklch, var(--team-avatar-color, var(--info)) 32%, transparent);
-  background-color: color-mix(in oklch, var(--team-avatar-color, var(--info)) 16%, transparent);
-  color: var(--team-avatar-color, var(--info));
+  border: 1px solid var(--border);
+  background-color: var(--secondary);
+  color: color-mix(in oklab, var(--foreground) 45%, var(--muted-foreground));
   font-size: 0.75rem;
   font-weight: 600;
-  transition: transform var(--component-feedback-duration), border-color var(--component-feedback-duration), background-color var(--component-feedback-duration);
+  transition: transform var(--component-feedback-duration), border-color var(--component-feedback-duration), background-color var(--component-feedback-duration), color var(--component-feedback-duration);
+}
+
+.recent-team-avatar[data-tagged='true'] {
+  border-color: color-mix(in oklab, var(--team-avatar-color) 32%, transparent);
+  background-color: color-mix(in oklab, var(--team-avatar-color) 16%, transparent);
+  color: var(--team-avatar-color);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .recent-team-avatar:hover {
     transform: scale(1.04);
-    background-color: color-mix(in oklch, var(--team-avatar-color, var(--info)) 24%, transparent);
+    border-color: color-mix(in oklab, var(--foreground) 20%, var(--border));
+    background-color: var(--accent);
+    color: var(--foreground);
+  }
+
+  .recent-team-avatar[data-tagged='true']:hover {
+    border-color: color-mix(in oklab, var(--team-avatar-color) 42%, transparent);
+    background-color: color-mix(in oklab, var(--team-avatar-color) 24%, transparent);
+    color: var(--team-avatar-color);
   }
 }
 
 .recent-team-avatar[data-current='true'] {
-  border-color: var(--info);
+  border-color: color-mix(in oklab, var(--foreground) 42%, var(--border));
+  background-color: var(--accent);
+  color: var(--foreground);
+}
+
+.recent-team-avatar[data-tagged='true'][data-current='true'] {
+  border-color: var(--team-avatar-color);
+  background-color: color-mix(in oklab, var(--team-avatar-color) 20%, transparent);
+  color: var(--team-avatar-color);
 }
 
 .team-group-section {
@@ -1181,11 +1203,24 @@ button {
   align-items: center;
   justify-content: center;
   border-radius: var(--component-chip-radius);
-  border: 1px solid color-mix(in oklch, var(--team-avatar-color, var(--info)) 30%, transparent);
-  background-color: color-mix(in oklch, var(--team-avatar-color, var(--info)) 16%, transparent);
-  color: var(--team-avatar-color, var(--info));
+  border: 1px solid var(--border);
+  background-color: var(--secondary);
+  color: color-mix(in oklab, var(--foreground) 45%, var(--muted-foreground));
   font-size: 0.75rem;
   font-weight: 600;
+  transition: border-color var(--component-feedback-duration), background-color var(--component-feedback-duration), color var(--component-feedback-duration);
+}
+
+.team-card[data-current='true'] .team-card-avatar:not([data-tagged='true']) {
+  border-color: color-mix(in oklab, var(--foreground) 20%, var(--border));
+  background-color: var(--accent);
+  color: var(--foreground);
+}
+
+.team-card-avatar[data-tagged='true'] {
+  border-color: color-mix(in oklab, var(--team-avatar-color) 30%, transparent);
+  background-color: color-mix(in oklab, var(--team-avatar-color) 16%, transparent);
+  color: var(--team-avatar-color);
 }
 
 .team-card-running-dot {

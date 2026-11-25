@@ -138,6 +138,13 @@ function runningFor(teamId: string): number {
   return props.runningByGroup?.[teamId] ?? 0;
 }
 
+function teamAvatarProps(teamId: string) {
+  const color = teamAvatarColor(org.teams[teamId]?.color);
+  return color
+    ? { 'data-tagged': 'true', style: { '--team-avatar-color': color } }
+    : {};
+}
+
 const recentStripRef = ref<HTMLElement | null>(null);
 const recentOverflowEnd = ref(false);
 let recentStripObserver: ResizeObserver | null = null;
@@ -283,7 +290,7 @@ onBeforeUnmount(() => {
               :data-current="team.id === currentGroupId ? 'true' : undefined"
               :aria-label="`打开团队 ${team.name}`"
               :title="team.name"
-              :style="{ '--team-avatar-color': teamAvatarColor(team.id, org.teams[team.id]?.color) }"
+              v-bind="teamAvatarProps(team.id)"
               @click="selectRecentTeam(team.id)"
             >
               {{ team.name.slice(0, 1) }}
@@ -391,7 +398,7 @@ onBeforeUnmount(() => {
               >
                 <span
                   class="team-card-avatar"
-                  :style="{ '--team-avatar-color': teamAvatarColor(team.id, org.teams[team.id]?.color) }"
+                  v-bind="teamAvatarProps(team.id)"
                   aria-hidden="true"
                 >{{ team.name.slice(0, 1) }}</span>
                 <span class="min-w-0 flex-1 text-left">
@@ -504,7 +511,7 @@ onBeforeUnmount(() => {
                 >
                   <span
                     class="team-card-avatar"
-                    :style="{ '--team-avatar-color': teamAvatarColor(team.id, org.teams[team.id]?.color) }"
+                    v-bind="teamAvatarProps(team.id)"
                     aria-hidden="true"
                   >{{ team.name.slice(0, 1) }}</span>
                   <span class="min-w-0 flex-1 text-left">
@@ -601,7 +608,7 @@ onBeforeUnmount(() => {
               >
                 <span
                   class="team-card-avatar"
-                  :style="{ '--team-avatar-color': teamAvatarColor(team.id, org.teams[team.id]?.color) }"
+                  v-bind="teamAvatarProps(team.id)"
                   aria-hidden="true"
                 >{{ team.name.slice(0, 1) }}</span>
                 <span class="min-w-0 flex-1 text-left">

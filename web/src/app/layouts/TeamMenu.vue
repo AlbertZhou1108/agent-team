@@ -47,10 +47,14 @@ const colors = TEAM_COLORS;
           :model-value="selectedColor === color.value"
           :aria-label="`${color.label}标签`"
           :title="`${color.label}标签`"
-          class="size-6 rounded-full border-2 p-0 focus-visible:ring-2 focus-visible:ring-ring"
+          :class="[
+            'size-6 rounded-full border-2 transition-[transform,border-color,padding] duration-(--component-feedback-duration) focus-visible:ring-2 focus-visible:ring-ring',
+            selectedColor === color.value ? 'p-0.5' : 'p-0',
+          ]"
           :style="{
             backgroundColor: color.value,
-            borderColor: selectedColor === color.value ? `color-mix(in srgb, ${color.value}, black 45%)` : 'transparent',
+            backgroundClip: 'content-box',
+            borderColor: selectedColor === color.value ? `oklch(from ${color.value} calc(l * 0.72) calc(c * 1.12) h)` : 'transparent',
           }"
           @select.prevent="org.color(id, selectedColor === color.value ? undefined : color.value, folder)"
         ><template #indicator-icon><span /></template></DropdownMenuCheckboxItem>

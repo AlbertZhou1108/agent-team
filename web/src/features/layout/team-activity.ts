@@ -1,5 +1,4 @@
 import type { Group, Member } from '@/shared/api/raw-types';
-import { TEAM_COLORS } from '@/shared/team-colors';
 
 /** 计算团队用于排序与展示的最近活跃时间戳（毫秒）。优先取工作台活动/未读时间，回落创建时间。 */
 export function teamActiveTimestamp(
@@ -27,15 +26,10 @@ export function formatActiveTime(timestampMs: number, nowMs = Date.now()): strin
   return `${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
-/** 团队头像底色：优先用户自定义色，否则按 id 稳定落到共享团队色板。 */
-export function teamAvatarColor(groupId: string, customColor?: string): string {
-  if (customColor) return customColor;
-  let hash = 0;
-  for (let i = 0; i < groupId.length; i += 1) {
-    hash = (hash * 31 + groupId.charCodeAt(i)) | 0;
-  }
-  const index = Math.abs(hash) % TEAM_COLORS.length;
-  return TEAM_COLORS[index]!.value;
+/** 团队图标标签色：仅当用户为团队显式设置了标签色时返回对应色值，未打标签时回落默认中性色。 */
+export function teamAvatarColor(customColor?: string): string | undefined {
+  const color = customColor?.trim();
+  return color || undefined;
 }
 
 /** 文件夹按名称排序（固定规则）。 */
