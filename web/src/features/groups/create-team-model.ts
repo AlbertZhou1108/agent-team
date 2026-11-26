@@ -50,6 +50,7 @@ export interface TeamDraft {
   host: string;
   policy: string;
   allowShell: boolean;
+  approvalMode: 'auto' | 'ask';
   lead: DraftMember;
   members: DraftMember[];
 }
@@ -93,6 +94,7 @@ export function createEmptyDraft(): TeamDraft {
     host: '',
     policy: 'workspace-write',
     allowShell: true,
+    approvalMode: 'auto',
     lead: newDraftMember({ name: '主 Agent' }),
     // 保持旧版默认组合:主 Agent + 一位协作助手;删掉该行即可只建主 Agent。
     members: [newDraftMember({ name: '协作助手' })],
@@ -179,6 +181,7 @@ export function buildCreateGroupBody(form: TeamDraft): CreateGroupBody {
     workspace: form.workspace,
     policy: form.policy,
     allowShell: form.policy === 'communication' ? false : form.allowShell,
+    ...(form.policy !== 'communication' && form.approvalMode === 'ask' ? { approvalMode: 'ask' as const } : {}),
     lead,
     members,
     ...(charter ? { charter } : {}),
@@ -348,6 +351,7 @@ export function restoreDraft(saved: unknown): RestoredDraft {
   draft.host = asString(record.host);
   if (isPolicyMode(record.policy)) draft.policy = record.policy;
   if (typeof record.allowShell === 'boolean') draft.allowShell = record.allowShell;
+  if (record.approvalMode === 'auto' || record.approvalMode === 'ask') draft.approvalMode = record.approvalMode;
   if (record.lead && typeof record.lead === 'object') {
     draft.lead = asMember(record.lead, '主 Agent');
     draft.members = Array.isArray(record.members)
@@ -363,6 +367,7 @@ export function restoreDraft(saved: unknown): RestoredDraft {
   draft.members = draft.members.map(row => ({ ...row, policyCeiling: clampPolicyCeiling(row.policyCeiling, draft.policy) }));
   if (draft.policy === 'communication') {
     draft.allowShell = false;
+    draft.approvalMode = 'auto';
     draft.lead.allowBrowser = false;
     draft.members = draft.members.map(row => ({ ...row, allowBrowser: false, workspaceMode: 'inherit' }));
   }

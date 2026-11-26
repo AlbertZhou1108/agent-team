@@ -15,6 +15,8 @@ import {
   FieldLabel,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import { hostSupportsToolApproval } from '@/features/settings/hosts/host-view-model';
 import {
   Item,
   ItemContent,
@@ -72,6 +74,9 @@ onBeforeUnmount(cancelPickingDirectory);
 const workspaceRequired = computed(() => form.value.access !== 'read-only');
 const workspaceMissing = computed(
   () => workspaceRequired.value && !form.value.workspace.trim(),
+);
+const approvalAvailable = computed(
+  () => form.value.access !== 'read-only' && hostSupportsToolApproval(form.value.host),
 );
 
 
@@ -174,6 +179,20 @@ const principles = [
               <FieldError v-if="workspaceMissing">
                 选择“工作区写入”或“完全权限”时，请选择私人工作区文件夹。
               </FieldError>
+            </Field>
+
+            <Field>
+              <div class="flex items-center justify-between gap-4">
+                <FieldLabel for="panel-agent-approval-mode">高危操作需审批</FieldLabel>
+                <Switch
+                  id="panel-agent-approval-mode"
+                  data-testid="panel-agent-approval-toggle"
+                  :model-value="approvalAvailable && form.approvalMode === 'ask'"
+                  :disabled="saving || !approvalAvailable"
+                  aria-label="高危操作需审批"
+                  @update:model-value="form.approvalMode = $event ? 'ask' : 'auto'"
+                />
+              </div>
             </Field>
 
             <Alert v-if="actionError" variant="destructive" class="error-banner" role="alert">

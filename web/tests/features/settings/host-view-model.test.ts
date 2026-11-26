@@ -11,6 +11,7 @@ import {
   detailRuntimeCapabilities,
   hostCardModel,
   hostDisplayLabel,
+  hostSupportsToolApproval,
   runtimeCapabilityVariant,
 } from '@/features/settings/hosts/host-view-model';
 import { normalizeTraceHost } from '@/shared/models/host-labels';
@@ -137,5 +138,15 @@ describe('host view model', () => {
     expect(runtimeCapabilityVariant('supported')).toBe('success');
     expect(runtimeCapabilityVariant('limited')).toBe('warning');
     expect(runtimeCapabilityVariant('unsupported')).toBe('secondary');
+
+    const fallbackCodex = detailRuntimeCapabilities('codex', { name: 'codex', status: 'available' });
+    expect(fallbackCodex.find(item => item.key === 'tool_approval')).toMatchObject({
+      value: '支持',
+      detail: '支持 App-Server JSON-RPC untrusted 策略拦截 Shell 与文件写入。',
+    });
+    expect(hostSupportsToolApproval('codex')).toBe(true);
+    expect(hostSupportsToolApproval('claude')).toBe(true);
+    expect(hostSupportsToolApproval('dsh')).toBe(false);
+    expect(hostSupportsToolApproval('zcode')).toBe(false);
   });
 });

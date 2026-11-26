@@ -14,6 +14,7 @@ export interface PanelAgentForm {
   reasoning_effort: string;
   workspace: string;
   access: PanelAccess;
+  approvalMode?: 'auto' | 'ask';
 }
 
 export interface AvailableHost {

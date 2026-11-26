@@ -227,6 +227,7 @@ export function usePanelAgentPage() {
     reasoning_effort: '',
     workspace: '',
     access: 'read-only',
+    approvalMode: 'auto',
   });
   const availableHosts = computed<AvailableHost[]>(
     () =>
@@ -243,6 +244,7 @@ export function usePanelAgentPage() {
       reasoning_effort: agent.reasoning_effort ?? '',
       workspace: agent.workspace ?? '',
       access: agent.access ?? 'read-only',
+      approvalMode: agent.approval_mode === 'ask' ? 'ask' : 'auto',
     };
   }
   function selectDefaultModel(host: AvailableHost) {
@@ -328,6 +330,7 @@ export function usePanelAgentPage() {
         reasoning_effort: form.value.reasoning_effort,
         workspace: form.value.workspace.trim() || null,
         access: form.value.access,
+        approvalMode: form.value.approvalMode ?? 'auto',
       };
       if (panel.value?.agent) await api.updatePanelAgent(body);
       else await api.createPanelAgent(body);
@@ -344,11 +347,13 @@ export function usePanelAgentPage() {
     const agent = panel.value?.agent;
     if (!agent || modelSaving.value) return;
     const previous = formFromAgent(agent);
+    const nextApprovalMode = next.approvalMode ?? (agent.approval_mode === 'ask' ? 'ask' : 'auto');
     if (
       next.host === agent.host &&
       next.model === agent.model &&
       next.reasoning_effort === agent.reasoning_effort &&
-      next.access === (agent.access ?? 'read-only')
+      next.access === (agent.access ?? 'read-only') &&
+      nextApprovalMode === (agent.approval_mode === 'ask' ? 'ask' : 'auto')
     )
       return;
     modelSaving.value = true;
@@ -362,6 +367,7 @@ export function usePanelAgentPage() {
         reasoning_effort: next.reasoning_effort || null,
         workspace: agent.workspace,
         access: next.access,
+        approvalMode: nextApprovalMode,
       });
       await panelQuery.refetch();
       toast.success('Panel Agent 配置已更新');

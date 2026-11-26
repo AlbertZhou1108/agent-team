@@ -260,6 +260,7 @@ watch(() => form.value.policy, (policy) => {
   for (const row of form.value.members) row.policyCeiling = clampPolicyCeiling(row.policyCeiling, policy);
   if (policy === 'communication') {
     form.value.allowShell = false;
+    form.value.approvalMode = 'auto';
     form.value.lead.allowBrowser = false;
     for (const row of form.value.members) {
       row.allowBrowser = false;
@@ -318,6 +319,11 @@ function setDefaultHost(host: string) {
 function setGroupAllowShell(value: boolean) {
   if (form.value.policy === 'communication') return;
   form.value.allowShell = value;
+}
+
+function setGroupApprovalMode(value: boolean) {
+  if (form.value.policy === 'communication') return;
+  form.value.approvalMode = value ? 'ask' : 'auto';
 }
 
 function addMember() {
@@ -639,6 +645,19 @@ async function submit() {
                   :disabled="isLocked || form.policy === 'communication'"
                   aria-label="允许执行命令"
                   @update:model-value="setGroupAllowShell"
+                />
+              </div>
+            </Field>
+            <Field>
+              <div class="flex items-center justify-between gap-4">
+                <FieldLabel for="team-approval-mode">高危操作需审批</FieldLabel>
+                <Switch
+                  id="team-approval-mode"
+                  data-testid="group-approval-toggle"
+                  :model-value="form.policy !== 'communication' && form.approvalMode === 'ask'"
+                  :disabled="isLocked || form.policy === 'communication'"
+                  aria-label="高危操作需审批"
+                  @update:model-value="setGroupApprovalMode"
                 />
               </div>
             </Field>

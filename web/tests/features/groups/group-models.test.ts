@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildTaskPanelModel, countTaskStates } from '@/features/groups/task-panel-model';
 import type { AgentTasksView, Member, PanelAgent } from '@/shared/api/raw-types';
 import { buildTeamSummary, policyLabel } from '@/features/groups/team-summary';
+import { buildCreateGroupBody, createEmptyDraft, restoreDraft } from '@/features/groups/create-team-model';
 
 describe('task-panel-model', () => {
   const members = [
@@ -133,5 +134,29 @@ describe('team-summary', () => {
       expect(policyLabel('workspace-write')).toBe('允许修改工作文件夹');
       expect(policyLabel('unknown-mode')).toBe('unknown-mode');
     });
+  });
+});
+
+describe('create-team-model approvalMode', () => {
+  it('defaults approvalMode to auto, forwards ask on non-communication teams, and clamps on restore', () => {
+    const draft = createEmptyDraft();
+    expect(draft.approvalMode).toBe('auto');
+
+    draft.name = '审批团队';
+    draft.workspace = '/tmp/ws';
+    draft.host = 'codex';
+    expect(buildCreateGroupBody(draft)).not.toHaveProperty('approvalMode');
+
+    draft.approvalMode = 'ask';
+    expect(buildCreateGroupBody(draft).approvalMode).toBe('ask');
+
+    draft.policy = 'communication';
+    expect(buildCreateGroupBody(draft)).not.toHaveProperty('approvalMode');
+
+    const restoredAsk = restoreDraft({ ...draft, policy: 'workspace-write', approvalMode: 'ask' });
+    expect(restoredAsk.draft.approvalMode).toBe('ask');
+
+    const clamped = restoreDraft({ ...draft, policy: 'communication', approvalMode: 'ask' });
+    expect(clamped.draft.approvalMode).toBe('auto');
   });
 });

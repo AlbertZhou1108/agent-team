@@ -63,9 +63,10 @@ const props = defineProps<{
   pausedMemberIds: Set<string>;
   actors: Array<{ id: string; name: string; host?: string }>;
   currentEndpoints: SessionEndpoint[];
-  /** 群策略与群命令开关，透传给成员面板的调整权限弹窗。 */
+  /** 群策略与群命令开关，透传给成员面板的调整权限弹窗与概览开关。 */
   groupPolicy?: string | null;
   groupAllowShell?: number | null;
+  groupApprovalMode?: 'auto' | 'ask' | null;
   /** 近期聊天中出现过的文件引用，供「+ 新标签页」启动器快速打开。 */
   recentFileRefs?: RecentTeamFileRef[];
 }>();
@@ -396,6 +397,8 @@ function onReviewOpenFile(payload: { filePath: string; memberId: string | null; 
           :members="members"
           :panel-agent="panelAgent"
           :actors="actors"
+          :group-policy="groupPolicy ?? null"
+          :group-approval-mode="groupApprovalMode ?? 'auto'"
         />
       </div>
 

@@ -171,6 +171,7 @@ export interface CreateGroupBody {
   workspace: string;
   policy?: string;
   allowShell?: boolean;
+  approvalMode?: 'auto' | 'ask';
   lead: GroupMemberInput;
   members: GroupMemberInput[];
   charter?: string;
@@ -418,6 +419,7 @@ export const api = {
     reasoning_effort?: string | null;
     workspace?: string | null;
     access?: PanelAccess;
+    approvalMode?: 'auto' | 'ask';
   }) {
     return mutate<PanelAgentState>('/api/panel-agent', body);
   },
@@ -429,6 +431,7 @@ export const api = {
     reasoning_effort?: string | null;
     workspace?: string | null;
     access?: PanelAccess;
+    approvalMode?: 'auto' | 'ask';
   }) {
     return mutate<PanelAgentState>('/api/panel-agent/update', body);
   },

@@ -814,6 +814,7 @@ function onMemberPolicySaved() {
           :current-endpoints="currentEndpoints"
           :group-policy="group?.policy ?? null"
           :group-allow-shell="group?.allow_shell ?? null"
+          :group-approval-mode="group?.approval_mode ?? 'auto'"
           :recent-file-refs="recentFileRefs"
           @update:panel="setContextPanel"
           @open-trace="openMemberTrace"

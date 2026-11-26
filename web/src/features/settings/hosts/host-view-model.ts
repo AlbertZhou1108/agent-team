@@ -230,7 +230,7 @@ export function runtimeCapabilityVariant(
 const DEFAULT_APPROVAL_SUPPORT: Record<HostKind, { supported: boolean; detail: string }> = {
   codex: {
     supported: true,
-    detail: '支持 App-Server JSON-RPC on-request 拦截 Shell 与文件写入。',
+    detail: '支持 App-Server JSON-RPC untrusted 策略拦截 Shell 与文件写入。',
   },
   claude: {
     supported: true,
@@ -245,6 +245,12 @@ const DEFAULT_APPROVAL_SUPPORT: Record<HostKind, { supported: boolean; detail: s
     detail: '该宿主依赖静态执行策略，不支持运行时逐次工具审批。',
   },
 };
+
+export function hostSupportsToolApproval(host: string): boolean {
+  return Object.prototype.hasOwnProperty.call(DEFAULT_APPROVAL_SUPPORT, host)
+    ? DEFAULT_APPROVAL_SUPPORT[host as HostKind].supported
+    : false;
+}
 
 function formatContextWindow(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;

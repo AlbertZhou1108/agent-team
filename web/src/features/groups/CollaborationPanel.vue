@@ -7,6 +7,7 @@ import { Undo2 } from '@lucide/vue';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { SectionBlock } from '@/components/panel';
 import PanelState from '@/components/panel/PanelState.vue';
 import TasksPanel from './TasksPanel.vue';
@@ -21,6 +22,8 @@ const props = defineProps<{
   members?: Member[];
   panelAgent?: PanelAgent | null;
   actors?: Array<{ id: string; name: string }>;
+  groupPolicy?: string | null;
+  groupApprovalMode?: 'auto' | 'ask' | null;
 }>();
 const queryClient = useQueryClient();
 const summaryQuery = useCollaborationQuery(() => props.groupId || undefined);
@@ -64,6 +67,24 @@ async function restoreTeam() {
     toast.success('团队已恢复');
   } catch (error) {
     toast.error('恢复团队失败', { description: String(error) });
+  } finally {
+    busy.value = false;
+  }
+}
+
+const approvalAsk = computed(
+  () => props.groupPolicy !== 'communication' && props.groupApprovalMode === 'ask',
+);
+
+async function toggleApprovalMode(checked: boolean) {
+  if (busy.value || archived.value || props.groupPolicy === 'communication') return;
+  busy.value = true;
+  try {
+    await api.updateGroupApprovalMode(props.groupId, checked ? 'ask' : 'auto');
+    await refresh();
+    toast.success(checked ? '已开启高危操作需审批' : '已关闭高危操作需审批');
+  } catch (error) {
+    toast.error('更新审批设置失败', { description: error instanceof Error ? error.message : String(error) });
   } finally {
     busy.value = false;
   }
@@ -159,6 +180,20 @@ async function restoreTeam() {
             <p class="text-xs text-muted-foreground">{{ runtime.detail }}</p>
           </div>
         </div>
+      </section>
+
+      <section class="flex items-center justify-between gap-4">
+        <label for="team-overview-approval-toggle" class="text-sm font-medium text-foreground">
+          高危操作需审批
+        </label>
+        <Switch
+          id="team-overview-approval-toggle"
+          data-testid="team-overview-approval-toggle"
+          :model-value="approvalAsk"
+          :disabled="busy || archived || groupPolicy === 'communication'"
+          aria-label="高危操作需审批"
+          @update:model-value="toggleApprovalMode(Boolean($event))"
+        />
       </section>
 
       <SectionBlock
