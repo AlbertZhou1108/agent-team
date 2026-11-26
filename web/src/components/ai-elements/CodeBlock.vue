@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { Copy, Check } from '@lucide/vue';
-import { ref } from 'vue';
 import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-  CardAction,
-} from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+  CodeBlock as UiCodeBlock,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+  CodeBlockToken,
+  useHighlightedCode,
+} from '@/components/ui/code-block';
 
 const props = withDefaults(
   defineProps<{
@@ -22,34 +22,24 @@ const props = withDefaults(
   },
 );
 
-const copied = ref(false);
-
-async function copy() {
-  await navigator.clipboard.writeText(props.code);
-  copied.value = true;
-  window.setTimeout(() => {
-    copied.value = false;
-  }, 1200);
-}
+const lines = useHighlightedCode(
+  () => props.code,
+  () => props.language,
+);
 </script>
 
 <template>
-  <Card class="overflow-hidden">
-    <CardHeader>
-      <CardTitle>{{ language }}</CardTitle>
-      <CardAction>
-        <Button variant="ghost" size="sm" @click="copy">
-          <Check v-if="copied" />
-          <Copy v-else />
-          {{ copied ? '已复制' : '复制' }}
-        </Button>
-      </CardAction>
-    </CardHeader>
-    <CardContent>
-      <pre
-        class="overflow-auto font-mono text-sm"
-        :style="{ maxHeight }"
-      ><code>{{ code }}</code></pre>
-    </CardContent>
-  </Card>
+  <UiCodeBlock size="sm">
+    <CodeBlockHeader class="justify-between">
+      <CodeBlockTitle class="font-mono text-xs uppercase tracking-wide text-muted-foreground">
+        {{ language }}
+      </CodeBlockTitle>
+      <CodeBlockCopyButton :value="code" />
+    </CodeBlockHeader>
+    <CodeBlockContent :style="{ maxHeight }" class="text-xs leading-5">
+      <CodeBlockLine v-for="(line, index) in lines" :key="index">
+        <CodeBlockToken v-for="(token, tIdx) in line" :key="tIdx" :token="token" />
+      </CodeBlockLine>
+    </CodeBlockContent>
+  </UiCodeBlock>
 </template>

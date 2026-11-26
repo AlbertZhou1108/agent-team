@@ -17,6 +17,48 @@ export function teamsRoutes(context) {
             const groupId = decodeURIComponent(url.pathname.split('/')[3]);
             return bus.listWorktrees(groupId);
         } },
+        { methods: ['GET'], archived: true, matches: url => /^\/api\/teams\/[^/]+\/git-review$/.test(url.pathname), handle: async () => {
+            const groupId = decodeURIComponent(url.pathname.split('/')[3]);
+            try {
+                return bus.inspectGitReview(groupId, {
+                    target: url.searchParams.get('target') || 'workspace',
+                    scope: url.searchParams.get('scope') || 'all',
+                    from: url.searchParams.get('from') || null,
+                    to: url.searchParams.get('to') || null,
+                });
+            } catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
+        { methods: ['GET'], archived: true, matches: url => /^\/api\/teams\/[^/]+\/git-review\/file$/.test(url.pathname), handle: async () => {
+            const groupId = decodeURIComponent(url.pathname.split('/')[3]);
+            try {
+                return bus.inspectGitReviewFile(groupId, {
+                    target: url.searchParams.get('target') || 'workspace',
+                    path: url.searchParams.get('path') ?? '',
+                    scope: url.searchParams.get('scope') || 'all',
+                    from: url.searchParams.get('from') || null,
+                    to: url.searchParams.get('to') || null,
+                });
+            } catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
+        { methods: ['GET'], archived: true, matches: url => /^\/api\/teams\/[^/]+\/members\/[^/]+\/worktree\/checkpoints$/.test(url.pathname), handle: async () => {
+            const match = url.pathname.match(/^\/api\/teams\/([^/]+)\/members\/([^/]+)\/worktree\/checkpoints$/);
+            try { return bus.listMemberCheckpoints(decodeURIComponent(match[1]), decodeURIComponent(match[2])); }
+            catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
+        { methods: ['POST'], archived: false, matches: url => /^\/api\/teams\/[^/]+\/members\/[^/]+\/worktree\/rollback$/.test(url.pathname), handle: async () => {
+            if (!(request.headers['content-type'] ?? '').startsWith('application/json')) return fail(415, '需要 application/json');
+            const body = await readJsonBody(request);
+            if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['checkpointId', 'resetSession'].includes(key))) {
+                return fail(400, '回滚参数无效');
+            }
+            const match = url.pathname.match(/^\/api\/teams\/([^/]+)\/members\/([^/]+)\/worktree\/rollback$/);
+            try {
+                return bus.rollbackMemberWorktree(decodeURIComponent(match[1]), decodeURIComponent(match[2]), {
+                    checkpointId: body.checkpointId,
+                    resetSession: Boolean(body.resetSession),
+                });
+            } catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
         { methods: ['POST'], archived: false, matches: url => /^\/api\/teams\/[^/]+\/members\/[^/]+\/worktree\/merge$/.test(url.pathname), handle: async () => {
             if (!(request.headers['content-type'] ?? '').startsWith('application/json')) return fail(415, '需要 application/json');
             const body = await readJsonBody(request);

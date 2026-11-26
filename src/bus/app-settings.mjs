@@ -150,4 +150,12 @@ export class AppSettings {
   updateAttachmentSettings(value) {
     return settingsAgg.updateAttachmentSettings(this.bus.store, value);
   }
+
+  worktreeSettings() {
+    return settingsAgg.worktreeSettings(this.bus.store);
+  }
+
+  updateWorktreeSettings(value) {
+    return settingsAgg.updateWorktreeSettings(this.bus.store, value);
+  }
 }

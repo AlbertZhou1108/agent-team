@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { Archive } from '@lucide/vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import { toast } from 'vue-sonner';
@@ -8,8 +8,10 @@ import { invalidateWorkspaceResources } from '@/features/query-keys';
 import type { Group } from '@/shared/api/raw-types';
 import ArchiveSnapshotView from '../ArchiveSnapshotView.vue';
 import { Disclosure } from '@/components/ui/disclosure';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import ConfirmDialog from '@/components/panel/ConfirmDialog.vue';
 
@@ -17,6 +19,45 @@ const props = defineProps<{ archivedTeams: Group[] }>();
 const emit = defineEmits<{ restoreTeam: [team: Group] }>();
 
 const archivedOpen = ref(true);
+const checkpointLimit = ref('30');
+const checkpointMin = ref(5);
+const checkpointMax = ref(200);
+const checkpointBusy = ref(false);
+const checkpointError = ref('');
+
+async function loadWorktreeSettings() {
+  try {
+    const res = await api.worktreeSettings();
+    checkpointLimit.value = String(res.checkpointLimit);
+    checkpointMin.value = res.minCheckpointLimit;
+    checkpointMax.value = res.maxCheckpointLimit;
+  } catch {
+    // 保留默认 30
+  }
+}
+
+async function saveWorktreeSettings() {
+  const parsed = Number(checkpointLimit.value);
+  if (!Number.isInteger(parsed) || parsed < checkpointMin.value || parsed > checkpointMax.value) {
+    checkpointError.value = `请输入 ${checkpointMin.value}–${checkpointMax.value} 之间的整数`;
+    return;
+  }
+  checkpointBusy.value = true;
+  checkpointError.value = '';
+  try {
+    const res = await api.updateWorktreeSettings({ checkpointLimit: parsed });
+    checkpointLimit.value = String(res.checkpointLimit);
+    toast.success(`Worktree 存档点保留上限已保存为 ${res.checkpointLimit}`);
+  } catch (cause) {
+    checkpointError.value = cause instanceof Error ? cause.message : '保存失败';
+  } finally {
+    checkpointBusy.value = false;
+  }
+}
+
+onMounted(() => {
+  void loadWorktreeSettings();
+});
 const snapshotTeam = ref<Group | null>(null);
 const deletingTeam = ref<Group | null>(null);
 const deletingTeamBusy = ref(false);
@@ -57,7 +98,42 @@ watch(() => props.archivedTeams, teams => {
 <template>
 
           <ArchiveSnapshotView v-if="snapshotTeam" :key="snapshotTeam.id" :team="snapshotTeam" @back="snapshotTeam = null" />
-          <section v-else class="flex flex-col gap-3 pt-6">
+          <section v-else class="flex flex-col gap-6 pt-6">
+            <div class="flex flex-col gap-3 border-b border-border pb-6" data-testid="worktree-checkpoint-settings">
+              <div class="flex flex-col gap-1">
+                <h3 class="text-sm font-semibold text-foreground">Worktree 存档点保留上限</h3>
+                <p class="text-xs text-muted-foreground">
+                  单成员最多保留的隐藏 Git 存档点数量。超出后自动淘汰最旧存档点与对应隐藏引用；清理 worktree 或删除团队时同步清除。
+                </p>
+              </div>
+              <Alert v-if="checkpointError" variant="destructive">
+                <AlertDescription>{{ checkpointError }}</AlertDescription>
+              </Alert>
+              <div class="flex flex-wrap items-center gap-3">
+                <Input
+                  v-model="checkpointLimit"
+                  type="number"
+                  size="sm"
+                  :min="checkpointMin"
+                  :max="checkpointMax"
+                  class="w-24 tabular-nums"
+                  aria-label="Worktree 存档点保留上限"
+                  data-testid="worktree-checkpoint-limit-input"
+                />
+                <span class="text-xs text-muted-foreground">个 / 成员</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  :disabled="checkpointBusy"
+                  data-testid="worktree-checkpoint-limit-save"
+                  @click="saveWorktreeSettings"
+                >
+                  {{ checkpointBusy ? '保存中…' : '保存' }}
+                </Button>
+              </div>
+            </div>
+
             <Disclosure :heading-level="3" :open="!archivedTeams?.length || archivedOpen" :disabled="!archivedTeams?.length" @update:open="archivedOpen = $event">
 <template #summary><span>归档团队</span><Badge>{{ archivedTeams?.length ?? 0 }}</Badge></template>
 <template #description>归档团队不再接收消息；恢复后可继续沟通。</template>

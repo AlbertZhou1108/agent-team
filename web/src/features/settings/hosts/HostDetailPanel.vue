@@ -19,6 +19,7 @@ import { Disclosure } from '@/components/ui/disclosure';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Item, ItemActions, ItemContent, ItemGroup, ItemTitle } from '@/components/ui/item';
 import { NoteBlock } from '@/components/ui/note-block';
+import CodeBlock from '@/components/ai-elements/CodeBlock.vue';
 import {
   availabilityLabel,
   availabilityVariant,
@@ -264,7 +265,7 @@ async function installCli() {
                 <p>{{ installResult.nextStep }}</p>
                 <Disclosure v-if="installResult.manual && installResult.mcpConfig">
                   <template #summary>粘贴到桌面应用 Profile 的 MCP 配置</template>
-                  <pre class="whitespace-pre-wrap break-words">{{ installText(installResult) }}</pre>
+                  <CodeBlock :code="installText(installResult)" language="json" max-height="16rem" class="mt-2" />
                 </Disclosure>
                 <p v-if="installResult.configPath">已写入：<code>{{ installResult.configPath }}</code></p>
                 <p v-if="installResult.backupPath">配置备份：<code>{{ installResult.backupPath }}</code></p>

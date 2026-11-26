@@ -273,6 +273,76 @@ export function updateMemberWorkspace(store, { memberId, workspaceMode = 'inheri
   );
 }
 
+export function setMemberPendingRollbackNotice(store, memberId, notice) {
+  return store.run('UPDATE members SET pending_rollback_notice=? WHERE id=?', notice ?? null, memberId);
+}
+
+export function clearMemberPendingRollbackNotice(store, memberId) {
+  return store.run('UPDATE members SET pending_rollback_notice=NULL WHERE id=?', memberId);
+}
+
+// --- Worktree 存档点（ADR 0017） --------------------------------------------
+
+export function insertWorktreeCheckpoint(store, {
+  id, groupId, memberId, turnId = null, kind, refName, commitSha, treeSha, baseHeadSha,
+  summary = '', changedFilesCount = 0, created = new Date().toISOString(),
+}) {
+  return store.run(
+    `INSERT INTO worktree_checkpoints(
+      id,group_id,member_id,turn_id,kind,ref_name,commit_sha,tree_sha,base_head_sha,summary,changed_files_count,created
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, groupId, memberId, turnId ?? null, kind, refName, commitSha, treeSha, baseHeadSha,
+    String(summary ?? ''), Number(changedFilesCount) || 0, created,
+  );
+}
+
+export function listWorktreeCheckpoints(store, groupId, memberId) {
+  return store.all(
+    'SELECT * FROM worktree_checkpoints WHERE group_id=? AND member_id=? ORDER BY created DESC, rowid DESC',
+    groupId, memberId,
+  );
+}
+
+export function listGroupWorktreeCheckpoints(store, groupId) {
+  return store.all(
+    'SELECT * FROM worktree_checkpoints WHERE group_id=? ORDER BY created DESC, rowid DESC',
+    groupId,
+  );
+}
+
+export function findWorktreeCheckpoint(store, groupId, memberId, checkpointId) {
+  return store.get(
+    'SELECT * FROM worktree_checkpoints WHERE group_id=? AND member_id=? AND id=?',
+    groupId, memberId, checkpointId,
+  ) ?? null;
+}
+
+export function latestWorktreeCheckpoint(store, groupId, memberId) {
+  return store.get(
+    'SELECT * FROM worktree_checkpoints WHERE group_id=? AND member_id=? ORDER BY created DESC, rowid DESC LIMIT 1',
+    groupId, memberId,
+  ) ?? null;
+}
+
+export function deleteWorktreeCheckpointsByIds(store, ids = []) {
+  if (!ids.length) return 0;
+  let removed = 0;
+  store.transaction(() => {
+    for (const id of ids) {
+      removed += Number(store.run('DELETE FROM worktree_checkpoints WHERE id=?', id).changes ?? 0);
+    }
+  });
+  return removed;
+}
+
+export function deleteWorktreeCheckpointsForMember(store, groupId, memberId) {
+  return store.run('DELETE FROM worktree_checkpoints WHERE group_id=? AND member_id=?', groupId, memberId);
+}
+
+export function deleteWorktreeCheckpointsForGroup(store, groupId) {
+  return store.run('DELETE FROM worktree_checkpoints WHERE group_id=?', groupId);
+}
+
 /** 角色执行策略写点:能力清单按 JSON 存储,变更与清会话由调用方决定。 */
 export function updateMemberExecutionPolicy(store, { memberId, effectivePolicy, capabilities, reason }) {
   return store.run(

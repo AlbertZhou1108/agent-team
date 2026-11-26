@@ -142,7 +142,15 @@ The archive switch (`groups.state`). Stops delivery; history is preserved and re
 A local panel identity with one private user session, observer relations to every team, and optional main control (takeover/handback) of a team's coordination.
 
 **Directive / 用户指令**:
-A user statement sent through the trusted entry (`/direct`, panel input) with a persistent idempotent operation number.
+A user statement sent through the trusted entry (`/direct`, panel input) with a persistent idempotent operation number. Before the host accepts it, a user directive may be edited in place or withdrawn (removed from delivery and excluded from future model context while preserving message numbering); once accepted it is immutable.
+
+**Mid-run steering / 中途纠偏**:
+An explicit user action that interrupts an active turn and dispatches a new user directive only after the previous turn is confirmed stopped. If stopping cannot be verified, the framework falls back to `Unknown runtime` and keeps the new directive queued rather than risking concurrent execution.
+_Avoid_: 强行并发重跑、跳过停机确认
+
+**Worktree checkpoint / 工作树存档点**:
+A framework-recorded snapshot of a managed member worktree's file state stored outside the member branch's commit history. Rolling back restores the worktree files to a chosen checkpoint and notifies the member as a system fact (keeping conversation history unless the user explicitly resets it); automatic checkpoints and rollback apply only to managed worktrees, never to the shared main workspace.
+_Avoid_: 自动提交、分支 commit、主工作区回滚
 
 **Panel private access / 私人访问范围**:
 The Panel Agent private session uses `read-only | workspace-write | full-access`, independently of team policy. Its team coordination sessions remain communication-only.

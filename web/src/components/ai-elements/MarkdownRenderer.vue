@@ -8,8 +8,12 @@ import {
   splitBareFileRefs,
 } from '@/features/messages/file-refs';
 import { resultLink, type ResultScope } from '@/shared/result-links';
+import {
+  renderMarkdownCodeBlockHtml,
+  requestHighlightedHtml,
+  sanitizeMarkdownHtml,
+} from './markdown-code-highlight';
 import { stabilizeStreamingMarkdown } from './streaming-markdown';
-import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
 
 const props = defineProps<{
@@ -29,12 +33,27 @@ function renderInlineFileChip(label: string, path: string): string {
   return `<button type="button" class="inline-file-chip" data-file-ref="${safePath}" title="预览 ${safePath}"><span class="inline-file-chip-icon" aria-hidden="true"></span><span>${safeLabel}</span></button>`;
 }
 
+const STREAM_PARSE_INTERVAL_MS = 120;
+const html = ref('');
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+let lastParsedAt = 0;
+let parseGeneration = 0;
+let unmounted = false;
+let pendingHighlightTasks: Array<Promise<unknown>> = [];
+
 const markdown = new Marked({
   breaks: true,
   gfm: true,
 });
 markdown.use({
   renderer: {
+    code({ text, lang }) {
+      const result = renderMarkdownCodeBlockHtml(text, lang ?? '');
+      if (result.needsAsync && result.normalizedLang) {
+        pendingHighlightTasks.push(requestHighlightedHtml(text, result.normalizedLang));
+      }
+      return result.html;
+    },
     link({ href, text, tokens }) {
       const refPath = filePreview ? normalizeFilePathRef(href) : null;
       if (refPath) {
@@ -66,21 +85,62 @@ markdown.use({
     },
   },
 });
-const STREAM_PARSE_INTERVAL_MS = 120;
-
-const html = ref('');
-let pendingTimer: ReturnType<typeof setTimeout> | undefined;
-let lastParsedAt = 0;
 
 function parse(content: string) {
   lastParsedAt = Date.now();
+  const gen = ++parseGeneration;
+  pendingHighlightTasks = [];
   const source = props.defer ? stabilizeStreamingMarkdown(content) : content;
-  html.value = DOMPurify.sanitize(markdown.parse(source) as string, {
-    ADD_ATTR: ['data-file-ref'],
-  });
+  html.value = sanitizeMarkdownHtml(markdown.parse(source) as string);
+
+  if (pendingHighlightTasks.length) {
+    const tasks = pendingHighlightTasks;
+    pendingHighlightTasks = [];
+    void Promise.allSettled(tasks).then((results) => {
+      if (unmounted || gen !== parseGeneration) return;
+      if (results.some((item) => item.status === 'fulfilled' && item.value)) {
+        html.value = sanitizeMarkdownHtml(markdown.parse(source) as string);
+      }
+    });
+  }
+}
+
+const copyResetTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+async function copyCodeBlock(button: HTMLElement) {
+  const codeText = button.closest('.md-code-block')?.querySelector('pre > code')?.textContent ?? '';
+  if (!codeText) return;
+  try {
+    await navigator.clipboard.writeText(codeText);
+  } catch {
+    const textarea = document.createElement('textarea');
+    textarea.value = codeText;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    try { document.execCommand('copy'); } catch { /* ignore */ }
+    document.body.removeChild(textarea);
+  }
+  button.textContent = '已复制';
+  button.dataset.copied = 'true';
+  const prev = copyResetTimers.get(button);
+  if (prev) clearTimeout(prev);
+  const timer = setTimeout(() => {
+    button.textContent = '复制';
+    delete button.dataset.copied;
+    copyResetTimers.delete(button);
+  }, 1500);
+  copyResetTimers.set(button, timer);
 }
 
 function handleClick(event: MouseEvent) {
+  const copyBtn = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-code-copy]');
+  if (copyBtn) {
+    event.preventDefault();
+    void copyCodeBlock(copyBtn);
+    return;
+  }
   if (!filePreview) return;
   const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-file-ref]');
   const refPath = target?.dataset.fileRef;
@@ -104,12 +164,10 @@ function schedule() {
   }
   const wait = STREAM_PARSE_INTERVAL_MS - (Date.now() - lastParsedAt);
   if (wait <= 0) {
-    // 已经排队的那次会读到最新 content,这里只补一次立即解析。
     clearPending();
     parse(props.content);
     return;
   }
-  // 保持单次排队即可:定时器触发时读取的是最新 props.content。
   if (pendingTimer === undefined) {
     pendingTimer = setTimeout(() => {
       pendingTimer = undefined;
@@ -119,7 +177,10 @@ function schedule() {
 }
 
 watch([() => props.content, () => props.defer, () => scope.value], schedule, { immediate: true });
-onBeforeUnmount(clearPending);
+onBeforeUnmount(() => {
+  unmounted = true;
+  clearPending();
+});
 </script>
 
 <template>

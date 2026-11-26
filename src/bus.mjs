@@ -187,6 +187,10 @@ export class Bus extends EventEmitter {
   listWorktrees(...args) { return this.lifecycle.listWorktrees(...args); }
   mergeMemberWorktree(...args) { return this.lifecycle.mergeMemberWorktree(...args); }
   removeMemberWorktree(...args) { return this.lifecycle.removeMemberWorktree(...args); }
+  listMemberCheckpoints(...args) { return this.lifecycle.listMemberCheckpoints(...args); }
+  rollbackMemberWorktree(...args) { return this.lifecycle.rollbackMemberWorktree(...args); }
+  inspectGitReview(...args) { return this.lifecycle.inspectGitReview(...args); }
+  inspectGitReviewFile(...args) { return this.lifecycle.inspectGitReviewFile(...args); }
   removeMember(...args) { return this.lifecycle.removeMember(...args); }
   deleteGroup(...args) { return this.lifecycle.deleteGroup(...args); }
   archiveSnapshot(groupId) { return this.archiveSnapshots.read(groupId); }
@@ -207,6 +211,8 @@ export class Bus extends EventEmitter {
   deleteThemePack(...args) { return this.appSettings.deleteThemePack(...args); }
   attachmentSettings(...args) { return this.appSettings.attachmentSettings(...args); }
   updateAttachmentSettings(...args) { return this.appSettings.updateAttachmentSettings(...args); }
+  worktreeSettings(...args) { return this.appSettings.worktreeSettings(...args); }
+  updateWorktreeSettings(...args) { return this.appSettings.updateWorktreeSettings(...args); }
   // 附件模块薄转发;bindTx 只允许在 Store transaction 内经 bus.attachments 调用。
   attachmentUpload(...args) { return this.attachments.upload(...args); }
   attachmentRead(...args) { return this.attachments.read(...args); }

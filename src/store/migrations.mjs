@@ -170,6 +170,7 @@ export function migrateSchema(store, fromVersion) {
     if (fromVersion < 25) migrateV25(store);
     if (fromVersion < 26) migrateV26(store);
     if (fromVersion < 27) migrateV27(store);
+    if (fromVersion < 28) migrateV28(store);
 }
 
   // v19: 能力声明即有效——删除从未真正写入探测结果的 probed_capabilities。
@@ -387,6 +388,24 @@ export function migrateV27(store) {
       ensureColumn('members', 'workspace_mode', "TEXT NOT NULL DEFAULT 'inherit' CHECK(workspace_mode IN ('inherit','worktree'))");
       ensureColumn('members', 'worktree_path', 'TEXT DEFAULT NULL');
       ensureColumn('members', 'worktree_branch', 'TEXT DEFAULT NULL');
+    });
+  }
+
+  // v28:受管 worktree 隐藏 Git 引用存档点（ADR 0017）、单成员保留上限设置与回滚事实待通知列。
+
+export function migrateV28(store) {
+    const ensureColumn = (table, name, definition) => {
+      const columns = store.all(`PRAGMA table_info(${table})`);
+      if (!columns.length) return;
+      if (!columns.some(column => column.name === name)) {
+        store.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+      }
+    };
+    store.transaction(() => {
+      ensureColumn('members', 'pending_rollback_notice', 'TEXT DEFAULT NULL');
+      store.db.exec(`CREATE TABLE IF NOT EXISTS worktree_checkpoints(id TEXT PRIMARY KEY,group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,kind TEXT NOT NULL CHECK(kind IN ('pre_turn','post_turn','pre_rollback')),ref_name TEXT NOT NULL,commit_sha TEXT NOT NULL,tree_sha TEXT NOT NULL,base_head_sha TEXT NOT NULL,summary TEXT NOT NULL DEFAULT '',changed_files_count INTEGER NOT NULL DEFAULT 0,created TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS worktree_checkpoints_member ON worktree_checkpoints(group_id,member_id,created DESC);
+        CREATE TABLE IF NOT EXISTS worktree_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),checkpoint_limit INTEGER NOT NULL DEFAULT 30,updated TEXT NOT NULL);`);
     });
   }
 

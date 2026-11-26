@@ -125,6 +125,70 @@ export interface FilePreviewResult {
   content: string;
 }
 
+export type GitReviewFileStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked';
+
+export interface GitReviewFileEntry {
+  path: string;
+  status: GitReviewFileStatus;
+  additions: number;
+  deletions: number;
+  isBinary: boolean;
+  tooLarge: boolean;
+}
+
+export interface GitReviewResponse {
+  isGitRepo: boolean;
+  target: string;
+  readOnly: boolean;
+  reason: string | null;
+  branch: string | null;
+  headCommit: string | null;
+  baseCommit: string | null;
+  files: GitReviewFileEntry[];
+}
+
+export interface GitReviewFileDiffResponse {
+  path: string;
+  status: GitReviewFileStatus;
+  isBinary: boolean;
+  truncated: boolean;
+  diff: string;
+}
+
+export type WorktreeCheckpointKind = 'pre_turn' | 'post_turn' | 'pre_rollback';
+
+export interface WorktreeCheckpoint {
+  id: string;
+  groupId: string;
+  memberId: string;
+  turnId: string | null;
+  kind: WorktreeCheckpointKind;
+  refName: string;
+  commitSha: string;
+  treeSha: string;
+  baseHeadSha: string;
+  summary: string;
+  changedFilesCount: number;
+  created: string;
+}
+
+export interface WorktreeRollbackResult {
+  rolledBack: boolean;
+  memberId: string;
+  memberName: string;
+  checkpointId: string;
+  resetSession: boolean;
+  headCommit: string;
+  undoCheckpointId: string | null;
+}
+
+export interface WorktreeSettings {
+  checkpointLimit: number;
+  minCheckpointLimit: number;
+  maxCheckpointLimit: number;
+  updated: string | null;
+}
+
 /** 能力名片里的模型维投影:未在实时目录中命中时 knownInCatalog=false,未知字段保持 null。 */
 export interface CapabilityModelView {
   id: string | null;

@@ -444,20 +444,22 @@ function fixedTitle(id: PrimaryNavId): string {
       </div>
 
       <!-- 二级面板：仅团队项选中且宽屏时常驻显示 -->
-      <TeamSecondaryPanel
-        v-if="showSecondary"
-        id="team-secondary-panel"
-        :groups="groups"
-        :members="members"
-        :current-group-id="currentGroupId"
-        :group-unread-by-team="groupUnreadByTeam"
-        :activity-by-team="activityByTeam"
-        :running-by-group="runningByGroup"
-        @select="handleSelectTeam"
-        @create-team="emit('createTeam')"
-        @archive="emit('archive', $event)"
-        @collapse="setSecondaryOpen(false)"
-      />
+      <Transition name="secondary-pane-reveal">
+        <TeamSecondaryPanel
+          v-if="showSecondary"
+          id="team-secondary-panel"
+          :groups="groups"
+          :members="members"
+          :current-group-id="currentGroupId"
+          :group-unread-by-team="groupUnreadByTeam"
+          :activity-by-team="activityByTeam"
+          :running-by-group="runningByGroup"
+          @select="handleSelectTeam"
+          @create-team="emit('createTeam')"
+          @archive="emit('archive', $event)"
+          @collapse="setSecondaryOpen(false)"
+        />
+      </Transition>
     </Surface>
   </TooltipProvider>
 </template>

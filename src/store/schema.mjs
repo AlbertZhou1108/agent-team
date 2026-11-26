@@ -1,7 +1,7 @@
 import { DEFAULT_USER_MODEL_RULES } from '../model-policy.mjs';
 
 // 数据目录的 schema 版本；迁移按版本逐级执行，过新版本拒绝打开。
-export const SCHEMA_VERSION = 27;
+export const SCHEMA_VERSION = 28;
 
 // 团队历史名称的规范化键：NFKC + trim + 小写；种子与 Collaboration 共用同一实现。
 export function roleNameKey(name) {
@@ -49,7 +49,7 @@ CREATE TABLE groups(id TEXT PRIMARY KEY,name TEXT NOT NULL,workspace TEXT NOT NU
 CREATE TABLE history(seq INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,event TEXT NOT NULL,created TEXT NOT NULL,turn_id TEXT);
 CREATE TABLE home_summaries(id TEXT PRIMARY KEY,panel_agent_id TEXT NOT NULL REFERENCES panel_agents(id) ON DELETE CASCADE,text TEXT NOT NULL,created TEXT NOT NULL);
 CREATE TABLE interactions(id TEXT PRIMARY KEY,group_id TEXT REFERENCES groups(id) ON DELETE CASCADE,member_id TEXT REFERENCES members(id) ON DELETE CASCADE,panel_agent_id TEXT REFERENCES panel_agents(id) ON DELETE CASCADE,conversation_id TEXT,context TEXT NOT NULL,turn_id TEXT NOT NULL,call_id TEXT NOT NULL,message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,panel_message_id TEXT,kind TEXT NOT NULL CHECK(kind IN ('choice','input','flow','takeover','handback','group_create','group_add','group_delete','member_model','member_policy')),payload TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','answered','cancelled','failed')),answer TEXT,detail TEXT,answer_message_id TEXT,created TEXT NOT NULL,answered TEXT);
-CREATE TABLE members(id TEXT PRIMARY KEY,group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,name TEXT NOT NULL,host TEXT NOT NULL,role TEXT NOT NULL,profile TEXT NOT NULL DEFAULT '',removed TEXT, model_provider TEXT, model TEXT, reasoning_effort TEXT, effective_policy TEXT, capabilities TEXT NOT NULL DEFAULT '[]', capability_reason TEXT, policy_ceiling TEXT DEFAULT NULL, allow_shell INTEGER DEFAULT NULL, allow_browser INTEGER NOT NULL DEFAULT 0, workspace_mode TEXT NOT NULL DEFAULT 'inherit' CHECK(workspace_mode IN ('inherit','worktree')), worktree_path TEXT DEFAULT NULL, worktree_branch TEXT DEFAULT NULL,UNIQUE(group_id,name));
+CREATE TABLE members(id TEXT PRIMARY KEY,group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,name TEXT NOT NULL,host TEXT NOT NULL,role TEXT NOT NULL,profile TEXT NOT NULL DEFAULT '',removed TEXT, model_provider TEXT, model TEXT, reasoning_effort TEXT, effective_policy TEXT, capabilities TEXT NOT NULL DEFAULT '[]', capability_reason TEXT, policy_ceiling TEXT DEFAULT NULL, allow_shell INTEGER DEFAULT NULL, allow_browser INTEGER NOT NULL DEFAULT 0, workspace_mode TEXT NOT NULL DEFAULT 'inherit' CHECK(workspace_mode IN ('inherit','worktree')), worktree_path TEXT DEFAULT NULL, worktree_branch TEXT DEFAULT NULL, pending_rollback_notice TEXT DEFAULT NULL,UNIQUE(group_id,name));
 CREATE TABLE message_origins(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,event_seq INTEGER REFERENCES history(seq) ON DELETE SET NULL,call_id TEXT NOT NULL,native_call_id TEXT);
 CREATE TABLE message_step_refs(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,plan_id TEXT NOT NULL,step_id TEXT NOT NULL);
 CREATE TABLE messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,sender TEXT NOT NULL,recipient TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL,reply_to TEXT,created TEXT NOT NULL, awaiting INTEGER NOT NULL DEFAULT 0, expects_reply INTEGER NOT NULL DEFAULT 0, required_capabilities TEXT NOT NULL DEFAULT '[]', min_context_window INTEGER DEFAULT NULL);
@@ -141,7 +141,9 @@ CREATE TABLE workspace_events(
           to_path TEXT,
           revision INTEGER,
           detail TEXT,
-          created TEXT NOT NULL);`;
+          created TEXT NOT NULL);
+CREATE TABLE worktree_checkpoints(id TEXT PRIMARY KEY,group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,kind TEXT NOT NULL CHECK(kind IN ('pre_turn','post_turn','pre_rollback')),ref_name TEXT NOT NULL,commit_sha TEXT NOT NULL,tree_sha TEXT NOT NULL,base_head_sha TEXT NOT NULL,summary TEXT NOT NULL DEFAULT '',changed_files_count INTEGER NOT NULL DEFAULT 0,created TEXT NOT NULL);
+CREATE TABLE worktree_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),checkpoint_limit INTEGER NOT NULL DEFAULT 30,updated TEXT NOT NULL);`;
 const CURRENT_INDEXES = `CREATE INDEX agent_tasks_group ON agent_tasks(group_id);
 CREATE INDEX attachments_agent ON attachments(panel_agent_id);
 CREATE INDEX attachments_message ON attachments(panel_message_id);
@@ -177,7 +179,8 @@ CREATE INDEX telemetry_observations_group ON telemetry_observations(group_id,obs
 CREATE INDEX turns_conversation ON turns(conversation_id,created);
 CREATE INDEX turns_group_state ON turns(group_id,state);
 CREATE INDEX turns_state ON turns(state);
-CREATE INDEX workspace_events_group ON workspace_events(group_id,seq);`;
+CREATE INDEX workspace_events_group ON workspace_events(group_id,seq);
+CREATE INDEX worktree_checkpoints_member ON worktree_checkpoints(group_id,member_id,created DESC);`;
 
 // 这些表此前由 Collaboration / TeamRequests / Information 惰性建表；
 // 收归 Store 后，单独 new Store(dir) 即得到完整 v24 表结构。

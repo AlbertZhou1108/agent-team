@@ -100,3 +100,51 @@ export function attachmentSettings(store) {
 export function updateAttachmentSettings(store, value) {
   return store.updateAttachmentSettings(value);
 }
+
+// --- Worktree 存档点设置(单行;默认保留 30 个,范围 5–200) ---------------------
+
+export const DEFAULT_WORKTREE_CHECKPOINT_LIMIT = 30;
+export const MIN_WORKTREE_CHECKPOINT_LIMIT = 5;
+export const MAX_WORKTREE_CHECKPOINT_LIMIT = 200;
+
+export function normalizeWorktreeSettings(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Worktree 设置格式无效');
+  }
+  const unknown = Object.keys(value).filter(key => key !== 'checkpointLimit');
+  if (unknown.length) throw new Error(`未知 Worktree 设置字段：${unknown.join(', ')}`);
+  const raw = value.checkpointLimit;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < MIN_WORKTREE_CHECKPOINT_LIMIT || raw > MAX_WORKTREE_CHECKPOINT_LIMIT) {
+    throw new Error(`存档点保留上限必须为 ${MIN_WORKTREE_CHECKPOINT_LIMIT}–${MAX_WORKTREE_CHECKPOINT_LIMIT} 的整数`);
+  }
+  return { checkpointLimit: raw };
+}
+
+export function worktreeSettings(store) {
+  const row = store.get('SELECT checkpoint_limit,updated FROM worktree_settings WHERE singleton=1');
+  if (!row) {
+    return {
+      checkpointLimit: DEFAULT_WORKTREE_CHECKPOINT_LIMIT,
+      minCheckpointLimit: MIN_WORKTREE_CHECKPOINT_LIMIT,
+      maxCheckpointLimit: MAX_WORKTREE_CHECKPOINT_LIMIT,
+      updated: null,
+    };
+  }
+  return {
+    checkpointLimit: Number(row.checkpoint_limit) || DEFAULT_WORKTREE_CHECKPOINT_LIMIT,
+    minCheckpointLimit: MIN_WORKTREE_CHECKPOINT_LIMIT,
+    maxCheckpointLimit: MAX_WORKTREE_CHECKPOINT_LIMIT,
+    updated: row.updated ?? null,
+  };
+}
+
+export function updateWorktreeSettings(store, value) {
+  const { checkpointLimit } = normalizeWorktreeSettings(value);
+  const updated = new Date().toISOString();
+  store.run(
+    `INSERT INTO worktree_settings(singleton,checkpoint_limit,updated) VALUES(1,?,?)
+     ON CONFLICT(singleton) DO UPDATE SET checkpoint_limit=excluded.checkpoint_limit,updated=excluded.updated`,
+    checkpointLimit, updated,
+  );
+  return worktreeSettings(store);
+}

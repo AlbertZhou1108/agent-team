@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, SCHEMA_VERSION } from '../../store.mjs';
 import * as teams from '../../aggregates/teams.mjs';
+import * as settings from '../../aggregates/settings.mjs';
 import { createLegacyV1 } from '../support/legacy-v1.mjs';
 import { EventLog } from '../../event-log.mjs';
 
@@ -324,14 +325,17 @@ test('a v25 database gains member policy columns and the member_policy interacti
   store.run("INSERT INTO members(id,group_id,name,host,role) VALUES('m1','g1','worker','fake','member')");
   store.run(`INSERT INTO messages(id,group_id,sender,recipient,kind,text,created) VALUES('msg1','g1','lead','m1','send','历史派工',?)`, NOW);
   store.run(`INSERT INTO interactions(id,group_id,context,turn_id,call_id,kind,payload,created) VALUES('i1','g1','pair:lead','t1','c1','member_model','{}',?)`, NOW);
-  // 回退为 v25 形状：同时剥离 v26 与后续版本追加列，按真实升级阶梯依次经 migrateV26 → migrateV27。
+  // 回退为 v25 形状：同时剥离 v26 与后续版本追加列，按真实升级阶梯依次经 migrateV26 → migrateV27 → migrateV28。
   store.db.exec(`ALTER TABLE groups DROP COLUMN workflow_template;
+    ALTER TABLE members DROP COLUMN pending_rollback_notice;
     ALTER TABLE members DROP COLUMN worktree_branch;
     ALTER TABLE members DROP COLUMN worktree_path;
     ALTER TABLE members DROP COLUMN workspace_mode;
     ALTER TABLE members DROP COLUMN policy_ceiling;
     ALTER TABLE members DROP COLUMN allow_shell;
-    ALTER TABLE members DROP COLUMN allow_browser;`);
+    ALTER TABLE members DROP COLUMN allow_browser;
+    DROP TABLE IF EXISTS worktree_checkpoints;
+    DROP TABLE IF EXISTS worktree_settings;`);
   store.db.exec(`ALTER TABLE interactions RENAME TO interactions_v25;
     CREATE TABLE interactions(id TEXT PRIMARY KEY,group_id TEXT REFERENCES groups(id) ON DELETE CASCADE,member_id TEXT REFERENCES members(id) ON DELETE CASCADE,panel_agent_id TEXT REFERENCES panel_agents(id) ON DELETE CASCADE,conversation_id TEXT,context TEXT NOT NULL,turn_id TEXT NOT NULL,call_id TEXT NOT NULL,message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,panel_message_id TEXT,kind TEXT NOT NULL CHECK(kind IN ('choice','input','flow','takeover','handback','group_create','group_add','group_delete','member_model')),payload TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','answered','cancelled','failed')),answer TEXT,detail TEXT,answer_message_id TEXT,created TEXT NOT NULL,answered TEXT);
     INSERT INTO interactions SELECT * FROM interactions_v25;
@@ -705,13 +709,16 @@ test('a v26 database gains workflow_template and member worktree isolation colum
   store.db.exec(`ALTER TABLE groups DROP COLUMN workflow_template;
     ALTER TABLE members DROP COLUMN workspace_mode;
     ALTER TABLE members DROP COLUMN worktree_path;
-    ALTER TABLE members DROP COLUMN worktree_branch;`);
+    ALTER TABLE members DROP COLUMN worktree_branch;
+    ALTER TABLE members DROP COLUMN pending_rollback_notice;
+    DROP TABLE IF EXISTS worktree_checkpoints;
+    DROP TABLE IF EXISTS worktree_settings;`);
   store.setSchemaVersion(26);
   store.close();
 
   store = new Store(directory);
   try {
-    assert.equal(SCHEMA_VERSION, 27);
+    assert.ok(SCHEMA_VERSION >= 27);
     assert.equal(store.schemaVersion(), SCHEMA_VERSION);
     const group = store.get("SELECT * FROM groups WHERE id='g1'");
     assert.equal(group.workflow_template, null);
@@ -759,6 +766,82 @@ test('a v26 database gains workflow_template and member worktree isolation colum
     assert.equal(wtMember.worktree_branch, 'agent-team/g2-coder');
     teams.updateMemberWorkspace(store, { memberId: 'm2', workspaceMode: 'inherit', worktreePath: null, worktreeBranch: null });
     assert.equal(store.get("SELECT workspace_mode FROM members WHERE id='m2'").workspace_mode, 'inherit');
+  } finally {
+    store.close();
+  }
+});
+
+test('v27 database upgrades to v28 with worktree checkpoints, settings and rollback notice column', t => {
+  const directory = tempDir(t);
+  const freshDirectory = tempDir(t);
+  let store = new Store(directory);
+  store.run(
+    "INSERT INTO groups(id,name,workspace,lead,created,charter,policy,allow_shell) VALUES('g1','G','/tmp','m1',?,NULL,'workspace-write',1)",
+    NOW,
+  );
+  store.run(
+    "INSERT INTO members(id,group_id,name,host,role,workspace_mode,worktree_path,worktree_branch) VALUES('m1','g1','coder','fake','member','worktree','/tmp/wt/m1','agent-team/g1-coder')",
+  );
+  store.db.exec(`ALTER TABLE members DROP COLUMN pending_rollback_notice;
+    DROP TABLE IF EXISTS worktree_checkpoints;
+    DROP TABLE IF EXISTS worktree_settings;`);
+  store.setSchemaVersion(27);
+  store.close();
+
+  store = new Store(directory);
+  try {
+    assert.equal(SCHEMA_VERSION, 28);
+    assert.equal(store.schemaVersion(), SCHEMA_VERSION);
+    const member = store.get("SELECT * FROM members WHERE id='m1'");
+    assert.equal(member.pending_rollback_notice, null);
+
+    // 默认存档点上限 30，非法范围拒绝。
+    assert.equal(settings.worktreeSettings(store).checkpointLimit, 30);
+    assert.throws(() => settings.updateWorktreeSettings(store, { checkpointLimit: 4 }), /5–200/);
+    assert.throws(() => settings.updateWorktreeSettings(store, { checkpointLimit: 201 }), /5–200/);
+    assert.throws(() => settings.updateWorktreeSettings(store, { checkpointLimit: 12.5 }), /5–200/);
+    const updated = settings.updateWorktreeSettings(store, { checkpointLimit: 50 });
+    assert.equal(updated.checkpointLimit, 50);
+
+    // 存档点读写与 kind CHECK 约束。
+    teams.insertWorktreeCheckpoint(store, {
+      id: 'cp-1', groupId: 'g1', memberId: 'm1', kind: 'post_turn',
+      refName: 'refs/agent-team/checkpoints/g1/m1/cp-1',
+      commitSha: 'aaaa1111', treeSha: 'bbbb2222', baseHeadSha: 'cccc3333',
+      summary: '首次存档', changedFilesCount: 2, created: NOW,
+    });
+    assert.equal(teams.listWorktreeCheckpoints(store, 'g1', 'm1').length, 1);
+    assert.throws(
+      () => teams.insertWorktreeCheckpoint(store, {
+        id: 'cp-bad', groupId: 'g1', memberId: 'm1', kind: 'manual',
+        refName: 'refs/agent-team/checkpoints/g1/m1/cp-bad',
+        commitSha: 'aaaa', treeSha: 'bbbb', baseHeadSha: 'cccc',
+      }),
+      /CHECK/,
+    );
+    teams.setMemberPendingRollbackNotice(store, 'm1', '已回滚至 cp-1');
+    assert.equal(store.get("SELECT pending_rollback_notice FROM members WHERE id='m1'").pending_rollback_notice, '已回滚至 cp-1');
+    teams.clearMemberPendingRollbackNotice(store, 'm1');
+    assert.equal(store.get("SELECT pending_rollback_notice FROM members WHERE id='m1'").pending_rollback_notice, null);
+
+    // 新库直建与逐级迁移 DDL 形状完全一致。
+    const fresh = new Store(freshDirectory);
+    try {
+      const normalize = sql => sql.replace(/\s+/g, ' ').trim();
+      for (const table of ['members', 'worktree_checkpoints', 'worktree_settings']) {
+        assert.equal(
+          normalize(store.get("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", table).sql),
+          normalize(fresh.get("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", table).sql),
+          `${table} 的迁移 DDL 与新库直建不一致`,
+        );
+      }
+      assert.equal(
+        normalize(store.get("SELECT sql FROM sqlite_master WHERE type='index' AND name='worktree_checkpoints_member'").sql),
+        normalize(fresh.get("SELECT sql FROM sqlite_master WHERE type='index' AND name='worktree_checkpoints_member'").sql),
+      );
+    } finally {
+      fresh.close();
+    }
   } finally {
     store.close();
   }

@@ -23,7 +23,9 @@ import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUiStore } from '@/stores/ui';
+import { useRightPaneTabsStore } from '@/stores/right-pane-tabs';
 import { usePreferencesStore } from '@/stores/preferences';
+import { splitPlainTextFileRefs } from '@/features/messages/file-refs';
 import { api } from '@/shared/api/client';
 import {
   BUILTIN_PLUGINS,
@@ -93,7 +95,7 @@ const selectedSessionId = computed(() => teamConversationSession(route.query));
 const activeTab = computed<InspectorTab>(() => 'trace');
 const contextPanel = computed<ContextPanel>(() => {
   const value = routeString(route.query.panel);
-  if (value === 'collaboration' || value === 'members' || value === 'tools')
+  if (value === 'collaboration' || value === 'members' || value === 'review' || value === 'tools')
     return value;
   // 兼容 v1 深链(?panel=tool:<id>):工具 tab 已合并为固定的「工具」页,统一归位。
   if (value.startsWith('tool:')) return 'tools';
@@ -130,6 +132,28 @@ const {
   navPluginEntries, teamTabMounts, modelPolicySaved,
   restoreArchivedTeam,
 } = resources;
+
+const rightPaneTabs = useRightPaneTabsStore();
+watch(allGroups, (list) => {
+  if (list.length) rightPaneTabs.pruneGroups(list.map(item => item.id));
+});
+
+const recentFileRefs = computed(() => {
+  const seen = new Set<string>();
+  const refs: Array<{ path: string; sourceLabel: string | null }> = [];
+  for (let index = messageViews.value.length - 1; index >= 0 && refs.length < 12; index -= 1) {
+    const view = messageViews.value[index];
+    const body = view?.text ?? '';
+    if (!body) continue;
+    for (const seg of splitPlainTextFileRefs(body)) {
+      if (seg.type !== 'file' || seen.has(seg.path)) continue;
+      seen.add(seg.path);
+      refs.push({ path: seg.path, sourceLabel: null });
+      if (refs.length >= 12) break;
+    }
+  }
+  return refs;
+});
 
 const activeTeamTabMount = computed<MountedPlugin | null>(() => {
   const view = routeString(route.query.view);
@@ -626,7 +650,7 @@ function onMemberPolicySaved() {
           aria-orientation="vertical"
           :aria-valuenow="ui.contextWidth"
           :aria-valuemin="280"
-          :aria-valuemax="680"
+          :aria-valuemax="1120"
           @pointerdown="beginResize($event, 'right')"
           @pointermove="moveResize"
           @pointerup="endResize"
@@ -650,6 +674,7 @@ function onMemberPolicySaved() {
           :current-endpoints="currentEndpoints"
           :group-policy="group?.policy ?? null"
           :group-allow-shell="group?.allow_shell ?? null"
+          :recent-file-refs="recentFileRefs"
           @update:panel="setContextPanel"
           @open-trace="openMemberTrace"
           @open-usage="openMemberUsage"

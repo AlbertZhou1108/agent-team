@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Copy, Check } from '@lucide/vue';
+import { Check, Copy, WrapText } from '@lucide/vue';
 import { useClipboard } from '@vueuse/core';
 import { api } from '@/shared/api/client';
 import type { FilePreviewResult } from '@/shared/api/raw-types';
@@ -8,6 +8,14 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  CodeBlock,
+  CodeBlockContent,
+  CodeBlockLine,
+  CodeBlockToken,
+  languageFromPath,
+  useHighlightedCode,
+} from '@/components/ui/code-block';
 import { SectionBlock } from '@/components/panel';
 import MarkdownRenderer from '@/components/ai-elements/MarkdownRenderer.vue';
 
@@ -22,21 +30,36 @@ const loading = ref(false);
 const error = ref('');
 const result = ref<FilePreviewResult | null>(null);
 const rawMode = ref(false);
-const { copy, copied } = useClipboard({ copiedDuring: 1500, legacy: true });
+const wrap = ref(false);
+const { copy: copyPath, copied: pathCopied } = useClipboard({ copiedDuring: 1500, legacy: true });
+const { copy: copyCode, copied: codeCopied } = useClipboard({ copiedDuring: 1500, legacy: true });
 
-const isMarkdown = computed(() => /\.(?:md|markdown)$/i.test(result.value?.path ?? props.filePath));
+const resolvedPath = computed(() => result.value?.path ?? props.filePath);
+const isMarkdown = computed(() => /\.(?:md|markdown)$/i.test(resolvedPath.value));
+const showCode = computed(() => Boolean(result.value) && (!isMarkdown.value || rawMode.value));
+const codeLanguage = computed(() => languageFromPath(resolvedPath.value));
+const highlightedLines = useHighlightedCode(
+  () => (showCode.value ? (result.value?.content ?? '') : ''),
+  codeLanguage,
+);
+
+let loadSeq = 0;
 
 async function load() {
   if (!open.value || !props.groupId || !props.filePath) return;
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = '';
   result.value = null;
   try {
-    result.value = await api.previewTeamFile(props.groupId, props.filePath);
+    const fetched = await api.previewTeamFile(props.groupId, props.filePath);
+    if (seq !== loadSeq) return;
+    result.value = fetched;
   } catch (cause) {
+    if (seq !== loadSeq) return;
     error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -54,10 +77,10 @@ watch(
 
 <template>
   <Dialog :open="open" @update:open="(value) => (open = value)">
-    <DialogContent class="max-h-[82vh] max-w-2xl overflow-hidden flex flex-col" data-testid="file-preview-dialog">
+    <DialogContent class="flex max-h-[82vh] max-w-2xl flex-col overflow-hidden" data-testid="file-preview-dialog">
       <DialogHeader>
         <DialogTitle class="flex flex-wrap items-center gap-2 pr-6">
-          <span class="min-w-0 truncate font-mono text-sm">{{ result?.path ?? filePath }}</span>
+          <span class="min-w-0 truncate font-mono text-sm">{{ resolvedPath }}</span>
           <Badge v-if="result" variant="outline" size="xs">
             {{ result.rootKind === 'worktree' ? `worktree · ${result.memberName ?? ''}` : '主工作区' }}
           </Badge>
@@ -69,11 +92,37 @@ watch(
       </DialogHeader>
 
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <Button type="button" variant="outline" size="xs" @click="copy(filePath)">
-            <Check v-if="copied" class="size-3.5" />
-            <Copy v-else class="size-3.5" />
+        <div class="flex flex-wrap items-center gap-1.5">
+          <Button type="button" variant="outline" size="xs" @click="copyPath(filePath)">
+            <Transition name="icon-pop" mode="out-in">
+              <Check v-if="pathCopied" key="dialog-path-check" class="size-3.5" />
+              <Copy v-else key="dialog-path-copy" class="size-3.5" />
+            </Transition>
             复制路径
+          </Button>
+          <Button
+            v-if="showCode"
+            type="button"
+            variant="ghost"
+            size="xs"
+            :aria-pressed="wrap"
+            @click="wrap = !wrap"
+          >
+            <WrapText class="size-3.5" />
+            {{ wrap ? '不换行' : '自动换行' }}
+          </Button>
+          <Button
+            v-if="showCode && result"
+            type="button"
+            variant="ghost"
+            size="xs"
+            @click="copyCode(result.content)"
+          >
+            <Transition name="icon-pop" mode="out-in">
+              <Check v-if="codeCopied" key="dialog-code-check" class="size-3.5" />
+              <Copy v-else key="dialog-code-copy" class="size-3.5" />
+            </Transition>
+            {{ codeCopied ? '已复制' : '复制内容' }}
           </Button>
           <Button
             v-if="result && isMarkdown"
@@ -94,10 +143,17 @@ watch(
 
       <div v-else-if="loading" class="py-8 text-center text-sm text-muted-foreground">正在读取文件…</div>
 
-      <SectionBlock v-else-if="result" as="div" :container="false" tone="muted" size="sm" class="min-h-0 flex-1 overflow-auto p-3">
-        <MarkdownRenderer v-if="isMarkdown && !rawMode" :content="result.content" />
-        <pre v-else class="whitespace-pre-wrap break-words font-mono text-xs leading-6 text-foreground">{{ result.content }}</pre>
+      <SectionBlock v-else-if="isMarkdown && !rawMode && result" as="div" :container="false" tone="muted" size="sm" class="min-h-0 flex-1 overflow-auto p-3">
+        <MarkdownRenderer :content="result.content" />
       </SectionBlock>
+
+      <CodeBlock v-else-if="result" size="sm" class="min-h-0 flex-1 bg-muted/40">
+        <CodeBlockContent line-numbers :wrap="wrap" class="flex-1 leading-6">
+          <CodeBlockLine v-for="(tokens, idx) in highlightedLines" :key="idx">
+            <CodeBlockToken v-for="(token, tIdx) in tokens" :key="tIdx" :token="token" />
+          </CodeBlockLine>
+        </CodeBlockContent>
+      </CodeBlock>
     </DialogContent>
   </Dialog>
 </template>

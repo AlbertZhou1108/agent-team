@@ -30,9 +30,14 @@ import type {
   Snapshot,
   WorkflowTemplate,
   MemberWorktreeStatus,
+  WorktreeCheckpoint,
   WorktreeMergeResult,
   WorktreeRemoveResult,
+  WorktreeRollbackResult,
+  WorktreeSettings,
   FilePreviewResult,
+  GitReviewFileDiffResponse,
+  GitReviewResponse,
   TeamDirectiveReceipt,
   TelemetryConversationResponse,
   TelemetryCoordinationResponse,
@@ -208,6 +213,44 @@ export const api = {
       query(`/api/teams/${encodeURIComponent(groupId)}/file-preview`, { path: filePath, memberId }),
       signal,
     );
+  },
+  gitReview(
+    groupId: string,
+    params: { target?: string; scope?: 'all' | 'uncommitted'; from?: string; to?: string } = {},
+    signal?: AbortSignal,
+  ) {
+    return request<GitReviewResponse>(
+      query(`/api/teams/${encodeURIComponent(groupId)}/git-review`, params),
+      signal,
+    );
+  },
+  gitReviewFile(
+    groupId: string,
+    params: { target?: string; path: string; scope?: 'all' | 'uncommitted'; from?: string; to?: string },
+    signal?: AbortSignal,
+  ) {
+    return request<GitReviewFileDiffResponse>(
+      query(`/api/teams/${encodeURIComponent(groupId)}/git-review/file`, params),
+      signal,
+    );
+  },
+  memberWorktreeCheckpoints(groupId: string, memberId: string, signal?: AbortSignal) {
+    return request<WorktreeCheckpoint[]>(
+      `/api/teams/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/worktree/checkpoints`,
+      signal,
+    );
+  },
+  rollbackMemberWorktree(groupId: string, memberId: string, body: { checkpointId: string; resetSession?: boolean }) {
+    return mutate<WorktreeRollbackResult>(
+      `/api/teams/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/worktree/rollback`,
+      body,
+    );
+  },
+  worktreeSettings(signal?: AbortSignal) {
+    return request<WorktreeSettings>('/api/settings/worktree', signal);
+  },
+  updateWorktreeSettings(body: { checkpointLimit: number }) {
+    return mutate<WorktreeSettings>('/api/settings/worktree', body);
   },
   hostInstallations() { return request<Array<Pick<HostStatus, 'name' | 'installing' | 'installation'>>>('/api/hosts/installations'); },
   installHost(name: string) { return mutate<HostStatus>(`/api/hosts/${encodeURIComponent(name)}/install`, {}); },

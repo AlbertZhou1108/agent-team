@@ -5,6 +5,7 @@ import { roleNameKey } from './collaboration.mjs';
 import * as messagesAgg from './aggregates/messages.mjs';
 import * as conversationsAgg from './aggregates/conversations.mjs';
 import * as teamsAgg from './aggregates/teams.mjs';
+import * as settingsAgg from './aggregates/settings.mjs';
 import * as readState from './aggregates/read-state.mjs';
 import * as panelAgg from './aggregates/panel.mjs';
 import { normalizeMemberPolicyPatch } from './hosts/capability-routing.mjs';
@@ -18,6 +19,19 @@ import {
   provisionMemberWorktrees,
   removeMemberWorktree as gitRemoveMemberWorktree,
 } from './hosts/worktree.mjs';
+import {
+  assertCheckpointObjectsValid,
+  assertIsolatedLinkedWorktree,
+  captureWorktreeSnapshot,
+  checkpointRefName,
+  deleteCheckpointRef,
+  deleteCheckpointRefsByPrefix,
+  groupCheckpointRefPrefix,
+  inspectGitReview as gitInspectReview,
+  inspectGitReviewFile as gitInspectReviewFile,
+  memberCheckpointRefPrefix,
+  restoreWorktreeSnapshot,
+} from './hosts/worktree-checkpoints.mjs';
 
 // 团队生命周期:创建/删除、成员增删、归档恢复、控制者切换与任务面板。
 // 本模块不反向依赖 Bus;跨职责调用经 bus 引用。
@@ -706,10 +720,197 @@ export class GroupLifecycle {
         worktreePath: null,
         worktreeBranch: null,
       });
+      teamsAgg.clearMemberPendingRollbackNotice(this.bus.store, member.id);
+      teamsAgg.deleteWorktreeCheckpointsForMember(this.bus.store, group.id, member.id);
       conversationsAgg.clearSessionsForMember(this.bus.store, member.id);
     });
+    deleteCheckpointRefsByPrefix(group.workspace, memberCheckpointRefPrefix(group.id, member.id));
     this.bus.notify(group.id, member.id, `已清理成员 worktree（分支 ${member.worktree_branch}），后续回合切回共享主工作区`);
     return { memberId: member.id, memberName: member.name, ...result };
+  }
+  formatCheckpointRow(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      groupId: row.group_id,
+      memberId: row.member_id,
+      turnId: row.turn_id ?? null,
+      kind: row.kind,
+      refName: row.ref_name,
+      commitSha: row.commit_sha,
+      treeSha: row.tree_sha,
+      baseHeadSha: row.base_head_sha,
+      summary: row.summary ?? '',
+      changedFilesCount: Number(row.changed_files_count) || 0,
+      created: row.created,
+    };
+  }
+  captureWorktreeCheckpointForMember(groupId, memberId, { kind = 'post_turn', turnId = null, summary = '', protectIds = [] } = {}) {
+    const group = this.bus.store.group(groupId);
+    const member = this.bus.resolveMember(groupId, memberId);
+    if (member.workspace_mode !== 'worktree' || !member.worktree_path) {
+      return { skipped: true, checkpoint: null };
+    }
+    const latest = teamsAgg.latestWorktreeCheckpoint(this.bus.store, group.id, member.id);
+    const id = randomUUID();
+    const refName = checkpointRefName(group.id, member.id, id);
+    const snapshot = captureWorktreeSnapshot({
+      repoRoot: group.workspace,
+      worktreePath: member.worktree_path,
+      refName,
+      message: summary || `worktree ${kind}`,
+      previousTreeSha: latest?.tree_sha ?? null,
+      previousBaseHeadSha: latest?.base_head_sha ?? null,
+    });
+    if (snapshot.skipped) {
+      return { skipped: true, checkpoint: this.formatCheckpointRow(latest) };
+    }
+    const created = new Date().toISOString();
+    teamsAgg.insertWorktreeCheckpoint(this.bus.store, {
+      id,
+      groupId: group.id,
+      memberId: member.id,
+      turnId,
+      kind,
+      refName: snapshot.refName,
+      commitSha: snapshot.commitSha,
+      treeSha: snapshot.treeSha,
+      baseHeadSha: snapshot.baseHeadSha,
+      summary: summary || (kind === 'pre_turn' ? '回合前基线' : kind === 'pre_rollback' ? '回滚前反悔快照' : '回合后存档点'),
+      changedFilesCount: snapshot.changedFilesCount,
+      created,
+    });
+    const { checkpointLimit } = settingsAgg.worktreeSettings(this.bus.store);
+    const protectedSet = new Set(protectIds);
+    const allRows = teamsAgg.listWorktreeCheckpoints(this.bus.store, group.id, member.id);
+    if (allRows.length > checkpointLimit) {
+      const obsolete = allRows.slice(checkpointLimit).filter(row => !protectedSet.has(row.id));
+      if (obsolete.length) {
+        teamsAgg.deleteWorktreeCheckpointsByIds(this.bus.store, obsolete.map(row => row.id));
+        for (const row of obsolete) deleteCheckpointRef(group.workspace, row.ref_name);
+      }
+    }
+    const saved = teamsAgg.findWorktreeCheckpoint(this.bus.store, group.id, member.id, id);
+    return { skipped: false, checkpoint: this.formatCheckpointRow(saved) };
+  }
+  listMemberCheckpoints(groupId, memberId) {
+    const group = this.bus.store.group(groupId);
+    const member = this.bus.resolveMember(groupId, memberId);
+    if (member.workspace_mode !== 'worktree') {
+      throw Object.assign(new Error('该成员未启用 git worktree 隔离'), { status: 400 });
+    }
+    return teamsAgg.listWorktreeCheckpoints(this.bus.store, group.id, member.id)
+      .map(row => this.formatCheckpointRow(row));
+  }
+  rollbackMemberWorktree(groupId, memberId, { checkpointId, resetSession = false } = {}) {
+    const group = this.bus.store.group(groupId);
+    if (group.state === 'archived') throw Object.assign(new Error('团队已归档，请在设置中恢复后访问'), { status: 400 });
+    const member = this.bus.resolveMember(groupId, memberId);
+    if (member.workspace_mode !== 'worktree' || !member.worktree_path) {
+      throw Object.assign(new Error('仅受管独立 worktree 成员支持一键回滚'), { status: 400 });
+    }
+    if (typeof checkpointId !== 'string' || !checkpointId.trim()) {
+      throw Object.assign(new Error('需要指定目标存档点 ID'), { status: 400 });
+    }
+    const memberConversations = this.bus.store.all('SELECT id FROM conversations WHERE member_id=?', member.id);
+    const memberConvIds = new Set(memberConversations.map(row => row.id));
+    const running = [...this.bus.running.values()].some(item => item.endpoint.member_id === member.id)
+      || memberConversations.some(row => this.bus.dispatch.isStarting(row.id));
+    if (running) {
+      throw Object.assign(new Error('成员正在运行或启动回合中，请等待当前回合结束或先停止成员后再回滚 worktree'), { status: 409 });
+    }
+    const hasUnknown = this.bus.collaboration.unknown(group.id).some(row => memberConvIds.has(row.endpoint_id));
+    if (hasUnknown) {
+      throw Object.assign(new Error('该成员存在待核实运行（unknown），请先核实宿主已停止后再回滚 worktree'), { status: 409 });
+    }
+    const target = teamsAgg.findWorktreeCheckpoint(this.bus.store, group.id, member.id, checkpointId.trim());
+    if (!target) {
+      throw Object.assign(new Error('目标存档点不存在或不属于该成员'), { status: 404 });
+    }
+    // 先校验目标 worktree 与目标快照对象完整性，再拍反悔快照并保护 target 不被裁剪淘汰。
+    assertIsolatedLinkedWorktree(group.workspace, member.worktree_path);
+    assertCheckpointObjectsValid({
+      repoRoot: group.workspace,
+      refName: target.ref_name,
+      commitSha: target.commit_sha,
+      treeSha: target.tree_sha,
+      baseHeadSha: target.base_head_sha,
+    });
+    const undo = this.captureWorktreeCheckpointForMember(group.id, member.id, {
+      kind: 'pre_rollback',
+      summary: '回滚前反悔快照',
+      protectIds: [target.id],
+    });
+    const restored = restoreWorktreeSnapshot({
+      repoRoot: group.workspace,
+      worktreePath: member.worktree_path,
+      refName: target.ref_name,
+      commitSha: target.commit_sha,
+      treeSha: target.tree_sha,
+      baseHeadSha: target.base_head_sha,
+    });
+    const shortId = target.id.slice(0, 8);
+    const label = target.summary || target.kind;
+    const notice = `用户已将你的独立 worktree（分支 ${member.worktree_branch ?? '未知'}）代码回滚至存档点 ${shortId}（${label}，记录于 ${target.created}），该存档点之后的磁盘改动已撤销。请重新读取当前磁盘文件后再继续。`;
+    this.bus.store.transaction(() => {
+      if (resetSession) {
+        conversationsAgg.clearSessionsForMember(this.bus.store, member.id);
+        teamsAgg.clearMemberPendingRollbackNotice(this.bus.store, member.id);
+      } else {
+        teamsAgg.setMemberPendingRollbackNotice(this.bus.store, member.id, notice);
+      }
+    });
+    this.bus.notify(
+      group.id,
+      member.id,
+      `已将成员 ${member.name} 的 worktree 回滚至存档点 ${shortId}（${label}）${resetSession ? '，并重置其会话记忆' : ''}`,
+    );
+    return {
+      rolledBack: true,
+      memberId: member.id,
+      memberName: member.name,
+      checkpointId: target.id,
+      resetSession: Boolean(resetSession),
+      headCommit: restored.headCommit,
+      undoCheckpointId: undo?.checkpoint?.id ?? null,
+    };
+  }
+  resolveReviewOptions(groupId, { target = 'workspace', scope = 'all', from = null, to = null } = {}) {
+    const group = this.bus.store.group(groupId);
+    const normalizedScope = scope === 'uncommitted' ? 'uncommitted' : 'all';
+    if (!target || target === 'workspace') {
+      if (from || to) throw Object.assign(new Error('共享主工作区只读审阅不支持自定义存档点对比'), { status: 400 });
+      return { workspace: group.workspace, target: 'workspace', member: null, scope: 'all', fromRef: null, toRef: null };
+    }
+    if (!target.startsWith('member:')) {
+      throw Object.assign(new Error('无效的审阅目标参数'), { status: 400 });
+    }
+    const memberId = target.slice('member:'.length).trim();
+    if (!memberId) throw Object.assign(new Error('审阅成员 ID 不能为空'), { status: 400 });
+    const member = this.bus.resolveMember(groupId, memberId);
+    const resolveCheckpointRef = value => {
+      if (!value) return null;
+      const cleanId = value.startsWith('checkpoint:') ? value.slice('checkpoint:'.length) : value;
+      const row = teamsAgg.findWorktreeCheckpoint(this.bus.store, group.id, member.id, cleanId);
+      if (!row) throw Object.assign(new Error(`未知存档点：${value}`), { status: 404 });
+      return row.commit_sha;
+    };
+    return {
+      workspace: group.workspace,
+      target: `member:${member.id}`,
+      member,
+      scope: normalizedScope,
+      fromRef: resolveCheckpointRef(from),
+      toRef: resolveCheckpointRef(to),
+    };
+  }
+  inspectGitReview(groupId, options = {}) {
+    const resolved = this.resolveReviewOptions(groupId, options);
+    return gitInspectReview(resolved);
+  }
+  inspectGitReviewFile(groupId, { path: filePath, ...options } = {}) {
+    const resolved = this.resolveReviewOptions(groupId, options);
+    return gitInspectReviewFile({ ...resolved, filePath });
   }
   /**
    * 运行期调整成员策略/工具放行:面板 HTTP 入口与 member_policy 确认卡共用的唯一写入点。
@@ -792,6 +993,8 @@ export class GroupLifecycle {
           worktreePath: null,
           worktreeBranch: null,
         });
+        teamsAgg.deleteWorktreeCheckpointsForMember(this.bus.store, groupId, member.id);
+        deleteCheckpointRefsByPrefix(group.workspace, memberCheckpointRefPrefix(groupId, member.id));
       }
     }
     return { removed: member.id, ...(retainedWorktree ? { retainedWorktree } : {}) };
@@ -844,6 +1047,8 @@ export class GroupLifecycle {
           cleanupWarnings.push(error.message);
         }
       }
+      try { deleteCheckpointRefsByPrefix(group.workspace, groupCheckpointRefPrefix(groupId)); }
+      catch (error) { cleanupWarnings.push(error.message); }
       // 数据库已提交，文件清理失败或保守保留不能再报告“团队删除失败”。
       return {
         deleted: groupId,

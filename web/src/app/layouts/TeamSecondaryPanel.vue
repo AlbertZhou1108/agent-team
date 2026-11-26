@@ -211,6 +211,22 @@ onBeforeUnmount(() => {
           <Plus class="size-3.5" />
           新建
         </Button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              class="text-muted-foreground transition-[transform,color,background-color] duration-(--component-feedback-duration) hover:text-foreground active:scale-[0.97]"
+              aria-label="收起团队面板"
+              title="收起团队面板"
+              data-testid="team-secondary-collapse-btn"
+              @click="emit('collapse')"
+            >
+              <ChevronsLeft class="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">收起团队面板</TooltipContent>
+        </Tooltip>
       </div>
     </div>
 
@@ -685,25 +701,5 @@ onBeforeUnmount(() => {
         没有未分组团队。
       </p>
     </nav>
-
-    <!-- 底部收起栏：独立于列表流外，不遮挡底部卡片且与左侧一级栏设置图标底部对齐 -->
-    <div class="secondary-panel-footer">
-      <Tooltip>
-        <TooltipTrigger as-child>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            class="rounded-full text-muted-foreground hover:text-foreground"
-            aria-label="收起团队面板"
-            title="收起团队面板"
-            data-testid="team-secondary-collapse-btn"
-            @click="emit('collapse')"
-          >
-            <ChevronsLeft class="size-4" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="left">收起团队面板</TooltipContent>
-      </Tooltip>
-    </div>
   </div>
 </template>

@@ -5,6 +5,17 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { api } from '@/shared/api/client';
 import type { MessageAttachment } from '@/shared/api/raw-types';
 import { formatAttachmentSize, TEXT_PREVIEW_LIMIT } from '@/shared/attachment-types';
+import {
+  CodeBlock,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+  CodeBlockToken,
+  languageFromPath,
+  useHighlightedCode,
+} from '@/components/ui/code-block';
 
 // 消息附件预览:图片点击进灯箱(同消息多图可左右切换),文本点击进内容预览,
 // 缺失附件保留占位。下载动作统一收在预览弹层内,不依赖浏览器右键。
@@ -92,6 +103,8 @@ const truncatedContent = computed(() => {
   const content = textPreview.value?.content ?? '';
   return content.length > TEXT_PREVIEW_LIMIT ? content.slice(0, TEXT_PREVIEW_LIMIT) : content;
 });
+const textLanguage = computed(() => languageFromPath(textPreview.value?.attachment.name ?? ''));
+const highlightedAttachmentLines = useHighlightedCode(truncatedContent, textLanguage);
 </script>
 
 <template>
@@ -239,10 +252,23 @@ const truncatedContent = computed(() => {
       <p v-else-if="textPreview.state === 'error'" class="py-6 text-sm text-destructive" role="alert">
         {{ textPreview.error ?? '内容读取失败' }}
       </p>
-      <pre
+      <CodeBlock
         v-else-if="textPreview.state === 'ready' || textPreview.state === 'truncated'"
-        class="scrollbar-thin max-h-[60vh] overflow-y-auto wrap-anywhere rounded-(--component-card-radius) border bg-muted/40 p-3 font-mono text-xs leading-5 whitespace-pre-wrap"
-      >{{ truncatedContent }}</pre>
+        size="sm"
+        class="bg-muted/40"
+      >
+        <CodeBlockHeader class="justify-between">
+          <CodeBlockTitle class="font-mono text-xs text-muted-foreground">
+            {{ textLanguage }}
+          </CodeBlockTitle>
+          <CodeBlockCopyButton :value="truncatedContent" />
+        </CodeBlockHeader>
+        <CodeBlockContent line-numbers wrap class="max-h-[56vh] leading-5">
+          <CodeBlockLine v-for="(line, index) in highlightedAttachmentLines" :key="index">
+            <CodeBlockToken v-for="(token, tIdx) in line" :key="tIdx" :token="token" />
+          </CodeBlockLine>
+        </CodeBlockContent>
+      </CodeBlock>
       <p v-else class="py-6 text-sm text-muted-foreground">
         文件超过 {{ Math.round(TEXT_PREVIEW_LIMIT / 1024) }} KB，不在对话内预览；点上方"下载"查看全文。
       </p>

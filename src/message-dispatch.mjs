@@ -404,6 +404,22 @@ export class MessageDispatch {
       assertWorktreeUsable(member.worktree_path);
       executionWorkspace = member.worktree_path;
     }
+    const trackWorktreeCheckpoints = member.workspace_mode === 'worktree' && policy.mode === 'workspace-write';
+    if (trackWorktreeCheckpoints) {
+      try {
+        this.bus.lifecycle.captureWorktreeCheckpointForMember(group.id, member.id, {
+          kind: 'pre_turn',
+          summary: '回合前基线',
+        });
+      } catch { /* 基线捕获失败不阻断正常回合执行 */ }
+    }
+    const pendingRollbackNotice = policy.mode !== 'communication' && typeof member.pending_rollback_notice === 'string' && member.pending_rollback_notice.trim()
+      ? member.pending_rollback_notice.trim()
+      : null;
+    if (pendingRollbackNotice) {
+      prompt = `[系统通知 · Worktree 代码已回滚]\n${pendingRollbackNotice}\n\n${prompt}`;
+    }
+    let startedTurnId = null;
     return this.bus.turnExecutor.run({
       conversation: endpoint,
       actor: member,
@@ -424,7 +440,12 @@ export class MessageDispatch {
       phaseGroupId: group.id,
       emit: (turnId, event) => this.bus.events.member(endpoint.id, event, turnId),
       executeTool: (turnId, name, args, metadata) => this.bus.tool(endpoint.id, endpoint.key, name, args, { ...metadata, turnId }),
-      accepted: () => onAccepted(),
+      accepted: () => {
+        if (pendingRollbackNotice) {
+          try { teamsAgg.clearMemberPendingRollbackNotice(this.bus.store, member.id); } catch { /* 忽略清理异常 */ }
+        }
+        onAccepted();
+      },
       onSession: (turnId, session) => {
         conversationsAgg.saveBinding(this.bus.store, endpoint.id, sessionKey, session);
         conversationsAgg.setSession(this.bus.store, endpoint.id, session);
@@ -433,14 +454,17 @@ export class MessageDispatch {
         turnsAgg.setSession(this.bus.store, turnId, session);
       },
       onPolicy: (turnId, signature) => conversationsAgg.setPolicySignature(this.bus.store, endpoint.id, signature, sessionKey),
-      onStart: turnId => this.bus.events.member(endpoint.id, {
-        type: 'framework.session_scope',
-        domain: policy.domain,
-        sessionKey,
-        session: binding?.session ?? fallbackSession,
-        reused: Boolean(binding?.session ?? fallbackSession),
-        contextSchemaVersion: schema,
-      }, turnId),
+      onStart: turnId => {
+        startedTurnId = turnId;
+        return this.bus.events.member(endpoint.id, {
+          type: 'framework.session_scope',
+          domain: policy.domain,
+          sessionKey,
+          session: binding?.session ?? fallbackSession,
+          reused: Boolean(binding?.session ?? fallbackSession),
+          contextSchemaVersion: schema,
+        }, turnId);
+      },
       rememberSchema: turnId => this.bus.information.rememberTurnSchema(turnId, 'member', schema, sessionKey),
       createToolStream: turnId => {
         const scope = { ...streamScope, turnId };
@@ -482,7 +506,18 @@ export class MessageDispatch {
       },
       nativeTurnEvent: false,
       failureDetail: true,
-      onFinally: () => setImmediate(() => this.bus.pump()),
+      onFinally: () => {
+        if (trackWorktreeCheckpoints && !this.bus.closing && !this.bus.deletingGroups.has(group.id)) {
+          try {
+            this.bus.lifecycle.captureWorktreeCheckpointForMember(group.id, member.id, {
+              kind: 'post_turn',
+              turnId: startedTurnId,
+              summary: '回合后存档点',
+            });
+          } catch { /* 回合收尾存档失败不影响主调度 */ }
+        }
+        setImmediate(() => this.bus.pump());
+      },
     });
     } finally {
       this.endStarting(endpoint.id);

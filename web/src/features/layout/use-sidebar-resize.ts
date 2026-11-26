@@ -16,14 +16,15 @@ export function useSidebarResize() {
     const other =
       side === 'left'
         ? (ui.contextCollapsed ? 60 : ui.contextWidth) + PRIMARY_RAIL_WIDTH
-        : PRIMARY_RAIL_WIDTH + ui.sidebarWidth;
+        : PRIMARY_RAIL_WIDTH + (ui.sidebarCollapsed ? 0 : ui.sidebarWidth);
+    const minCenter = side === 'left' ? 420 : 360;
     const max = Math.max(
       side === 'left' ? 180 : 280,
-      window.innerWidth - other - 420,
+      window.innerWidth - other - minCenter,
     );
     if (side === 'left')
       ui.sidebarWidth = Math.round(Math.max(180, Math.min(400, max, width)));
-    else ui.contextWidth = Math.round(Math.max(280, Math.min(680, max, width)));
+    else ui.contextWidth = Math.round(Math.max(280, Math.min(1120, max, width)));
   }
   function beginResize(event: PointerEvent, side: 'left' | 'right') {
     if (event.button !== 0) return;

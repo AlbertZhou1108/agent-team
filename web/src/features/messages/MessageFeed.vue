@@ -5,7 +5,8 @@ import { routeLocationKey, routerKey } from 'vue-router';
 import { prefersReducedMotion } from '@/shared/motion';
 import type { MessageFeedProps } from './message-feed-types';
 import { filePreviewContext } from './file-refs';
-import FilePreviewDialog from './FilePreviewDialog.vue';
+import { useUiStore } from '@/stores/ui';
+import { useRightPaneTabsStore } from '@/stores/right-pane-tabs';
 import PanelState from '@/components/panel/PanelState.vue';
 import { ChevronRight, LoaderCircle, MessagesSquare } from '@lucide/vue';
 import AgentMessage from '@/components/ai-elements/AgentMessage.vue';
@@ -49,13 +50,13 @@ const emit = defineEmits<{
   loadMore: [];
 }>();
 
-const previewPath = ref('');
-const previewOpen = ref(false);
+const ui = useUiStore();
+const rightPaneTabs = useRightPaneTabsStore();
 provide(filePreviewContext, {
   open(path: string) {
     if (!props.groupId || !path) return;
-    previewPath.value = path;
-    previewOpen.value = true;
+    rightPaneTabs.openFile(props.groupId, { filePath: path });
+    ui.openInspector();
   },
 });
 
@@ -547,6 +548,5 @@ const messageIds = computed(() => {
     </slot>
 
     <DeliveryFailureDialog v-model:open="receiptOpen" :receipt="activeReceipt" />
-    <FilePreviewDialog v-if="groupId" v-model:open="previewOpen" :group-id="groupId" :file-path="previewPath" />
   </ConversationPanel>
 </template>
