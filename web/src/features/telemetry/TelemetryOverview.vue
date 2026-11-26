@@ -4,7 +4,7 @@ import TelemetryDistribution from './TelemetryDistribution.vue';
 import { Disclosure } from '@/components/ui/disclosure';
 import { computed, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -141,7 +141,7 @@ function time(value:string){return new Date(value).toLocaleString(undefined,days
         </div>
         <dl class="grid grid-cols-2 gap-4 sm:grid-cols-4"><div v-for="(item,i) in composition" :key="item.key" class="flex flex-col gap-1"><dt class="flex items-center gap-2 text-sm text-muted-foreground"><span class="size-2 rounded-full" :style="{background:compositionColors[i]}" />{{item.label}}</dt><dd class="tabular-nums">{{number(item.value)}} <span v-if="item.value!==null && compositionTotal" class="text-xs text-muted-foreground">{{(item.value/compositionTotal*100).toFixed(1)}}%</span></dd></div></dl>
       </CardContent></Card>
-      <Card size="md"><CardHeader><CardTitle>团队状态 · 当前快照</CardTitle><span class="text-xs text-muted-foreground">{{new Date(data.generatedAt).toLocaleTimeString()}}</span></CardHeader><CardContent class="flex flex-col gap-4"><div class="grid gap-3 sm:grid-cols-3"><div v-for="state in data.states" :key="state.state" class="flex items-center gap-3"><span class="w-24 shrink-0 text-xs">{{labels[state.state]}}</span><Progress :model-value="state.count/Math.max(1,data.counts.teams)*100" :aria-label="`${labels[state.state]} ${state.count} 个团队`" class="h-2" /><span class="tabular-nums">{{state.count}}</span></div></div></CardContent></Card>
+      <Card size="md"><CardHeader class="grid-rows-1 items-center"><CardTitle>团队状态 · 当前快照</CardTitle><CardAction class="row-span-1 self-center"><span class="text-xs text-muted-foreground tabular-nums">{{new Date(data.generatedAt).toLocaleTimeString()}}</span></CardAction></CardHeader><CardContent class="flex flex-col gap-4"><div class="grid gap-3 sm:grid-cols-3"><div v-for="state in data.states" :key="state.state" class="flex items-center gap-3"><span class="w-24 shrink-0 text-xs">{{labels[state.state]}}</span><Progress :model-value="state.count/Math.max(1,data.counts.teams)*100" :aria-label="`${labels[state.state]} ${state.count} 个团队`" class="h-2" /><span class="tabular-nums">{{state.count}}</span></div></div></CardContent></Card>
     </template>
       </div>
 </Disclosure>

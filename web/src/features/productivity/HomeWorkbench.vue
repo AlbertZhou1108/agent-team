@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -62,13 +62,29 @@ const {
   summarize,
 } = useWorkbenchPage();
 
-// 空态自动收薄为 48px 状态带（P04），有待处理/运行中项或用户手动展开时平滑呈现完整列表。
-const inboxManualOpen = ref(false);
-const activityManualOpen = ref(false);
+// 默认有活跃项自动展开、空态收薄为 48px 状态带（P04）；用户任何时候均可手动展开或收起。
+const inboxManualOpen = ref<boolean | null>(null);
+const activityManualOpen = ref<boolean | null>(null);
 const inboxHasActive = computed(() => pending.value.length > 0 || unread.value.length > 0);
 const activityHasActive = computed(() => running.value.length > 0);
-const inboxExpanded = computed(() => inboxHasActive.value || inboxManualOpen.value);
-const activityExpanded = computed(() => activityHasActive.value || activityManualOpen.value);
+const inboxExpanded = computed(() => inboxManualOpen.value ?? inboxHasActive.value);
+const activityExpanded = computed(() => activityManualOpen.value ?? activityHasActive.value);
+
+watch(inboxHasActive, (active) => {
+  if (!active && inboxManualOpen.value === false) inboxManualOpen.value = null;
+});
+watch(activityHasActive, (active) => {
+  if (!active && activityManualOpen.value === false) activityManualOpen.value = null;
+});
+
+function toggleInbox() {
+  const next = !inboxExpanded.value;
+  inboxManualOpen.value = next === inboxHasActive.value ? null : next;
+}
+function toggleActivity() {
+  const next = !activityExpanded.value;
+  activityManualOpen.value = next === activityHasActive.value ? null : next;
+}
 </script>
 
 <template>
@@ -86,12 +102,11 @@ const activityExpanded = computed(() => activityHasActive.value || activityManua
         <div class="grid min-w-0 items-start gap-3 lg:grid-cols-2">
           <!-- 左卡：未读（空态收薄为 48px 状态带，有待处理/未读或手动展开时显示完整面板） -->
           <Card
-            size="sm"
-            class="min-w-0 gap-0 py-0"
-            :class="inboxExpanded ? 'home-card-expanded' : 'home-status-strip'"
+            size="md"
+            class="home-status-strip min-w-0 gap-0 py-0"
           >
-            <Tabs v-model="inboxTab" class="flex min-h-0 flex-1 flex-col gap-0">
-              <CardHeader class="flex min-h-12 flex-row flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+            <Tabs v-model="inboxTab" class="flex min-h-0 flex-col gap-0">
+              <CardHeader class="flex min-h-12 flex-row flex-wrap items-center justify-between gap-2 py-2">
                 <div class="flex min-w-0 items-center gap-2.5">
                   <CardTitle>未读</CardTitle>
                   <span v-if="!inboxExpanded" class="truncate text-xs text-muted-foreground tabular-nums">
@@ -128,21 +143,20 @@ const activityExpanded = computed(() => activityHasActive.value || activityManua
                     @click="cleanError = ''; confirmClean = true"
                   />
                   <Button
-                    v-if="!inboxHasActive"
                     variant="ghost"
                     size="xs"
                     class="gap-1 text-muted-foreground"
                     :aria-expanded="inboxExpanded"
-                    @click="inboxManualOpen = !inboxManualOpen"
+                    @click="toggleInbox"
                   >
                     <span>{{ inboxExpanded ? '收起' : '展开' }}</span>
                     <DisclosureChevron :open="inboxExpanded" />
                   </Button>
                 </div>
               </CardHeader>
-              <CollapseReveal :show="inboxExpanded" class="min-h-0 flex-1">
-                <CardContent class="home-card-scroll flex min-h-0 flex-1 flex-col border-t px-3.5 pt-2 pb-3">
-                <TabsContent value="pending" class="flex min-h-0 flex-1 flex-col">
+              <CollapseReveal :show="inboxExpanded">
+                <CardContent class="home-workbench-body home-card-scroll flex flex-col border-t pt-2 pb-3">
+                <TabsContent value="pending" class="flex flex-none flex-col">
                   <Empty v-if="!pending.length">
                     <EmptyDescription>{{ emptyPendingText }}</EmptyDescription>
                   </Empty>
@@ -173,7 +187,7 @@ const activityExpanded = computed(() => activityHasActive.value || activityManua
                     </RouterLink>
                   </div>
                 </TabsContent>
-                <TabsContent value="unread" class="flex min-h-0 flex-1 flex-col">
+                <TabsContent value="unread" class="flex flex-none flex-col">
                   <Empty v-if="!unread.length">
                     <EmptyDescription>{{ emptyUnreadText }}</EmptyDescription>
                   </Empty>
@@ -217,12 +231,11 @@ const activityExpanded = computed(() => activityHasActive.value || activityManua
 
           <!-- 右卡：执行活动（空态收薄为 48px 状态带，运行中或手动展开时显示完整面板） -->
           <Card
-            size="sm"
-            class="min-w-0 gap-0 py-0"
-            :class="activityExpanded ? 'home-card-expanded' : 'home-status-strip'"
+            size="md"
+            class="home-status-strip min-w-0 gap-0 py-0"
           >
-            <Tabs v-model="activityTab" class="flex min-h-0 flex-1 flex-col gap-0">
-              <CardHeader class="flex min-h-12 flex-row flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+            <Tabs v-model="activityTab" class="flex min-h-0 flex-col gap-0">
+              <CardHeader class="flex min-h-12 flex-row flex-wrap items-center justify-between gap-2 py-2">
                 <div class="flex min-w-0 items-center gap-2.5">
                   <CardTitle>执行活动</CardTitle>
                   <span v-if="!activityExpanded" class="truncate text-xs text-muted-foreground tabular-nums">
@@ -251,21 +264,20 @@ const activityExpanded = computed(() => activityHasActive.value || activityManua
                     @click="cleanActivityError = ''; confirmCleanActivity = true"
                   />
                   <Button
-                    v-if="!activityHasActive"
                     variant="ghost"
                     size="xs"
                     class="gap-1 text-muted-foreground"
                     :aria-expanded="activityExpanded"
-                    @click="activityManualOpen = !activityManualOpen"
+                    @click="toggleActivity"
                   >
                     <span>{{ activityExpanded ? '收起' : '展开' }}</span>
                     <DisclosureChevron :open="activityExpanded" />
                   </Button>
                 </div>
               </CardHeader>
-              <CollapseReveal :show="activityExpanded" class="min-h-0 flex-1">
-                <CardContent class="home-card-scroll flex min-h-0 flex-1 flex-col border-t px-3.5 pt-2 pb-3">
-                <TabsContent value="running" class="flex min-h-0 flex-1 flex-col">
+              <CollapseReveal :show="activityExpanded">
+                <CardContent class="home-workbench-body home-card-scroll flex flex-col border-t pt-2 pb-3">
+                <TabsContent value="running" class="flex flex-none flex-col">
                   <Empty v-if="!running.length">
                     <EmptyDescription>{{ emptyRunningText }}</EmptyDescription>
                   </Empty>
@@ -298,7 +310,7 @@ const activityExpanded = computed(() => activityHasActive.value || activityManua
                     </RouterLink>
                   </div>
                 </TabsContent>
-                <TabsContent value="recent" class="flex min-h-0 flex-1 flex-col">
+                <TabsContent value="recent" class="flex flex-none flex-col">
                   <Empty v-if="!recent.length">
                     <EmptyDescription>{{ emptyRecentText }}</EmptyDescription>
                   </Empty>

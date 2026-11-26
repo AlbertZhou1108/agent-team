@@ -266,7 +266,7 @@ function bindGapRef(element: Element | ComponentPublicInstance | null) {
                       v-if="row.item"
                       :ref="el => attachCard(row, el)"
                       variant="outline"
-                      class="team-home-card flex-nowrap"
+                      class="team-home-card flex-nowrap rounded-(--component-panel-radius)"
                       data-component="content-surface"
                       :data-flip-key="row.hidden ? undefined : `home:${row.item.id}`"
                       :data-sort-hidden="row.hidden ? 'true' : undefined"
@@ -279,11 +279,11 @@ function bindGapRef(element: Element | ComponentPublicInstance | null) {
                       <ItemContent>
                         <button
                           type="button"
-                          class="flex min-w-0 flex-col gap-3 rounded-(--component-card-radius) text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          class="flex min-w-0 flex-col gap-3 rounded-[inherit] text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           @click="selectCard(row)"
                         >
                           <span class="flex min-w-0 flex-col gap-1">
-                            <ItemTitle>{{ row.item.name }}</ItemTitle>
+                            <ItemTitle class="font-semibold">{{ row.item.name }}</ItemTitle>
                             <ItemDescription :title="row.item.workspace">{{
                               workspaceLabel(row.item.workspace)
                             }}</ItemDescription>

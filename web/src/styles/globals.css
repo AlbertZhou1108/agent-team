@@ -490,14 +490,21 @@ html[data-desktop='true'] {
   display: block;
 }
 
-/* 展开态固定高度的首页卡片:内部滚动；空态收薄为单行状态条，将进展摘要推至首屏核心。 */
-.home-card-expanded {
+/* 固定高度的首页卡片(数据总览 2×2 卡片):内部滚动，同行左右齐平且切筛选不跳动。 */
+.home-card {
   block-size: var(--home-card-block-size);
   min-block-size: 0;
 }
 
+/* 工作台可折叠卡片:收起态为 48px 单行状态带，展开高度由 CollapseReveal 内层内容区控制，
+   保证 0fr ↔ 1fr 双向平滑过渡且空态展开紧凑不留大片空白。 */
 .home-status-strip {
   min-block-size: 48px;
+}
+
+.home-workbench-body {
+  max-block-size: calc(var(--home-card-block-size) - 3rem);
+  min-block-size: 0;
 }
 
 /* 进展摘要卡片:随内容自适应高度，受响应式最大高度约束并在超出时内部滚动。 */
