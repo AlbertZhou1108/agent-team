@@ -9,7 +9,9 @@ import { capability, capabilities, executionConditions, tokenConditions } from '
 import { telemetryObservation } from '../../observation.mjs';
 import { createZcodeProtocol, headlessInteractionReply } from './protocol.mjs';
 import { isolatedHomeEnv, resolveZcodeLaunch } from './wake.mjs';
-import { memberExecutionCapabilities, browserToolCapability } from '../../hosts/execution.mjs';
+import { memberExecutionCapabilities, browserToolCapability, approvalToolCapability } from '../../hosts/execution.mjs';
+
+const ZCODE_APPROVAL_REASON = 'ZCode 当前依赖静态执行策略，不支持运行时逐次工具审批';
 import { probeBrowserMcpServers, normalizeBrowserProbeResult, BROWSER_MCP_UNAVAILABLE_REASON } from '../../hosts/browser-mcp-probe.mjs';
 
 const ZCODE_EFFORTS = new Set(['disabled', 'low', 'high', 'max']);
@@ -276,8 +278,11 @@ export function createZcodeHost({
           supported: browser.servers.length > 0,
           reason: browser.servers.length ? null : browser.reason ?? BROWSER_MCP_UNAVAILABLE_REASON,
         }),
+        ...approvalToolCapability({ supported: false, reason: ZCODE_APPROVAL_REASON }),
       };
     },
+    approvalSupported: false,
+    approvalReason: ZCODE_APPROVAL_REASON,
     supportsPanelAccess({ access }) {
       return ['read-only', 'workspace-write', 'full-access'].includes(access)
         ? { supported: true }

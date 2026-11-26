@@ -3,10 +3,18 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { panelToolsFor } from '../tools/panel.mjs';
 import { attachmentError } from '../attachments.mjs';
+import {
+  decideSendAction,
+  decidePendingMutation,
+  computeEditHoldUntil,
+  isEditHoldActive,
+} from '../core/dispatch-decisions.mjs';
+import { effectiveApprovalMode } from '../core/approval-decisions.mjs';
 import * as messagesAgg from '../aggregates/messages.mjs';
 import * as turnsAgg from '../aggregates/turns.mjs';
 import * as conversationsAgg from '../aggregates/conversations.mjs';
 import * as panelAgg from '../aggregates/panel.mjs';
+import * as settingsAgg from '../aggregates/settings.mjs';
 
 /**
  * 执行一次 Panel 回合:运行态校验 -> 宿主/policy/schema/instructions 组装 ->
@@ -38,9 +46,16 @@ export async function runPanelTurn(bus, {
   const access = privateContext ? bus.panelAccessValue(panelAgent) : 'communication';
   if (privateContext) bus.requirePanelAccess(panelAgent.host, access);
   const privateWorkspace = privateContext ? (panelAgent.workspace ?? bus.store.directory) : null;
+  const effectiveApproval = privateContext
+    ? effectiveApprovalMode({
+        groupMode: panelAgent.approval_mode ?? 'auto',
+        memberMode: null,
+        approvalSupported: host.approvalSupported === true,
+      })
+    : { effective: 'auto' };
   const policy = privateContext
-    ? { mode: access, allowShell: true, access, domain: 'project' }
-    : { mode: 'communication', allowShell: false, domain: 'communication' };
+    ? { mode: access, allowShell: true, access, domain: 'project', approvalMode: effectiveApproval.effective }
+    : { mode: 'communication', allowShell: false, domain: 'communication', approvalMode: 'auto' };
   const schema = bus.information.rememberPanelSchema(session, bus.information.panelSchemaForStart(session));
   const instructions = bus.panelInstructions(session, panelAgent, activeTeamId);
   bus.information.assertRuleBudget(instructions, schema);
@@ -77,6 +92,7 @@ export async function runPanelTurn(bus, {
     accepted: turnId => onAccepted(turnId),
     onSession: (turnId, value) => {
       conversationsAgg.setSession(bus.store, session.id, value);
+      turnsAgg.setSession(bus.store, turnId, value);
       session.session = value;
     },
     onPolicy: (turnId, signature) => {
@@ -185,8 +201,8 @@ export function replayPanelRequest(bus, panelAgentId, request) {
   };
 }
 
-/** 私聊回合:参数校验 -> 幂等层 -> 事务内落用户消息/附件/请求记录 -> 调宿主。 */
-export async function panelPrivateTurn(bus, { text, activeTeamId = null, clientMessageId = null, attachmentIds = [] }) {
+/** 私聊回合:参数校验 -> 幂等层 -> 队列/纠偏纯决策 -> 事务内落用户消息/附件/outbox -> 立即运行或入队。 */
+export async function panelPrivateTurn(bus, { text, activeTeamId = null, clientMessageId = null, attachmentIds = [], mode = null, async = false }) {
   const panelAgent = bus.panelAgent();
   if (!panelAgent) throw new Error('Panel Agent 尚未创建');
   if (typeof text !== 'string' || text.length > 48000) throw new Error('Panel Agent 输入无效');
@@ -216,7 +232,21 @@ export async function panelPrivateTurn(bus, { text, activeTeamId = null, clientM
     throw new Error(`附件数量超过单条消息上限 ${settings.maxFilesPerMessage}`);
   }
 
-  // 提交顺序固定:一个事务内验证附件、创建用户消息、写入有序关联和 request 记录;提交成功后才调宿主。
+  const session = conversationsAgg.forPanelAgent(bus.store, panelAgent.id, 'private');
+  const existingPending = panelAgg.pendingPrivateDirective(bus.store, session.id, panelAgent.id);
+  const isRunning = bus.running.has(session.id) || bus.dispatch.isStarting(session.id);
+  const defaultSendMode = settingsAgg.dispatchSettings(bus.store).defaultSendMode;
+  const decision = decideSendAction({
+    isRunning,
+    hasPendingDirective: Boolean(existingPending),
+    defaultSendMode,
+    overrideMode: mode ?? null,
+  });
+  if (decision.action === 'reject') {
+    throw Object.assign(new Error(decision.reason), { status: decision.status, code: decision.code });
+  }
+
+  // 提交顺序固定:一个事务内验证附件、创建用户消息、写入有序关联/request 记录(及入队 outbox);提交成功后才调宿主。
   let user;
   try {
     bus.store.transaction(() => {
@@ -229,6 +259,13 @@ export async function panelPrivateTurn(bus, { text, activeTeamId = null, clientM
           payload: payloadHash,
           ref: user.id,
           created: new Date().toISOString(),
+        });
+      }
+      if (decision.action === 'enqueue' || decision.action === 'interrupt_and_dispatch') {
+        messagesAgg.enqueueDelivery(bus.store, randomUUID(), session.id, {
+          kind: 'panel-private',
+          panelMessageId: user.id,
+          attachmentIds,
         });
       }
     });
@@ -246,13 +283,56 @@ export async function panelPrivateTurn(bus, { text, activeTeamId = null, clientM
     throw error;
   }
 
+  if (decision.action === 'enqueue') {
+    const pending = panelPendingDirective(bus);
+    bus.eventSink.emitDirectiveUpdate({
+      scope: 'panel-private',
+      groupId: null,
+      conversationId: session.id,
+      messageId: user.id,
+      action: 'enqueued',
+      directive: pending,
+    });
+    queueMicrotask(() => bus.pump());
+    return {
+      message: user,
+      reply: null,
+      result: { queued: true },
+      activeTeamId: null,
+      status: 'queued',
+      pendingDirective: pending,
+    };
+  }
+
+  if (decision.action === 'interrupt_and_dispatch') {
+    const pending = panelPendingDirective(bus);
+    bus.eventSink.emitDirectiveUpdate({
+      scope: 'panel-private',
+      groupId: null,
+      conversationId: session.id,
+      messageId: user.id,
+      action: 'interrupting',
+      directive: pending,
+    });
+    await stopPanel(bus);
+    bus.pump();
+    return {
+      message: user,
+      reply: null,
+      result: { interrupted: true },
+      activeTeamId: null,
+      status: 'queued',
+      interrupted: true,
+      pendingDirective: panelPendingDirective(bus),
+    };
+  }
+
   // 宿主调用前准备附件输入;文件缺失在此明确报错,不悄悄只发文字。
   const preparedAttachments = attachmentIds.length ? bus.attachmentPrepare(panelAgent.id, attachmentIds) : [];
-  const session = conversationsAgg.forPanelAgent(bus.store, panelAgent.id, 'private');
   let accepted = false;
   let acceptedTurnId = null;
   try {
-    const result = await runPanelTurn(bus, {
+    const turnPromise = runPanelTurn(bus, {
       session,
       panelAgent,
       sourceUserMessageId: user.id,
@@ -264,6 +344,26 @@ export async function panelPrivateTurn(bus, { text, activeTeamId = null, clientM
         acceptedTurnId = turnId;
       },
     });
+    if (async) {
+      void turnPromise.then(() => {
+        let finalActiveTeamId = activeTeamId ?? null;
+        if (acceptedTurnId) {
+          finalActiveTeamId = turnsAgg.find(bus.store, acceptedTurnId)?.active_team_id ?? finalActiveTeamId;
+        }
+        if (finalActiveTeamId && finalActiveTeamId !== (activeTeamId ?? null)) {
+          panelAgg.setMessageActiveTeamId(bus.store, user.id, finalActiveTeamId);
+          user.active_team_id = finalActiveTeamId;
+        }
+      }).catch(() => {});
+      return {
+        message: user,
+        reply: null,
+        result: { accepted: true, status: 'running' },
+        activeTeamId: activeTeamId ?? null,
+        status: 'running',
+      };
+    }
+    const result = await turnPromise;
     let finalActiveTeamId = activeTeamId ?? null;
     if (acceptedTurnId) {
       finalActiveTeamId = turnsAgg.find(bus.store, acceptedTurnId)?.active_team_id ?? finalActiveTeamId;
@@ -283,14 +383,188 @@ export async function panelPrivateTurn(bus, { text, activeTeamId = null, clientM
   }
 }
 
-/** 停止 Panel Agent 私聊运行:abort 并等待全部收尾。 */
+/** 查询 Panel Agent 私聊当前排队中的待投递指令。 */
+export function panelPendingDirective(bus) {
+  const agent = bus.panelAgent();
+  if (!agent) return null;
+  const session = conversationsAgg.forPanelAgent(bus.store, agent.id, 'private');
+  const row = panelAgg.pendingPrivateDirective(bus.store, session.id, agent.id);
+  if (!row) return null;
+  const editHoldUntil = row.outbox.edit_hold_until ?? null;
+  return {
+    scope: 'panel-private',
+    groupId: null,
+    conversationId: session.id,
+    outboxId: row.outbox.id,
+    messageId: row.message.id,
+    seq: row.message.seq,
+    text: row.message.text,
+    created: row.message.created,
+    editHoldUntil,
+    isEditing: isEditHoldActive(editHoldUntil),
+    error: row.outbox.error ?? null,
+  };
+}
+
+function assertMutablePanelPending(bus, messageId = null) {
+  const agent = bus.panelAgent();
+  if (!agent) throw Object.assign(new Error('Panel Agent 尚未创建'), { status: 404 });
+  const session = conversationsAgg.forPanelAgent(bus.store, agent.id, 'private');
+  const row = panelAgg.pendingPrivateDirective(bus.store, session.id, agent.id);
+  if (!row) {
+    if (messageId) {
+      const target = panelAgg.messageById(bus.store, messageId);
+      const verdict = decidePendingMutation({
+        accepted: target ? 'accepted' : null,
+        withdrawn: target?.withdrawn ?? null,
+        operation: 'mutate',
+      });
+      if (!verdict.allowed) throw Object.assign(new Error(verdict.reason), { status: verdict.status, code: verdict.code });
+    }
+    throw Object.assign(new Error('当前没有待投递私聊指令'), { status: 404, code: 'NO_PENDING_DIRECTIVE' });
+  }
+  if (messageId && row.message.id !== messageId) {
+    const target = panelAgg.messageById(bus.store, messageId);
+    const verdict = decidePendingMutation({
+      accepted: target ? 'accepted' : null,
+      withdrawn: target?.withdrawn ?? null,
+      operation: 'mutate',
+    });
+    if (!verdict.allowed) throw Object.assign(new Error(verdict.reason), { status: verdict.status, code: verdict.code });
+    throw Object.assign(new Error('目标指令已不在待投递队列中'), { status: 409, code: 'ALREADY_ACCEPTED' });
+  }
+  const inFlight = bus.dispatch.inFlightEntries.has(row.outbox.id);
+  const verdict = decidePendingMutation({
+    accepted: inFlight ? 'in_flight' : row.outbox.accepted,
+    withdrawn: row.message.withdrawn,
+    operation: 'mutate',
+  });
+  if (!verdict.allowed) {
+    throw Object.assign(new Error(verdict.reason), { status: verdict.status, code: verdict.code });
+  }
+  return { agent, session, row };
+}
+
+export function holdPanelPendingDirective(bus, body = {}) {
+  const messageId = typeof body?.messageId === 'string' && body.messageId ? body.messageId : null;
+  const { session, row } = assertMutablePanelPending(bus, messageId);
+  const editHoldUntil = computeEditHoldUntil();
+  messagesAgg.setOutboxEditHold(bus.store, row.outbox.id, editHoldUntil);
+  const pending = panelPendingDirective(bus);
+  bus.eventSink.emitDirectiveUpdate({
+    scope: 'panel-private',
+    groupId: null,
+    conversationId: session.id,
+    messageId: row.message.id,
+    action: 'held',
+    directive: pending,
+  });
+  return { pending };
+}
+
+export function releasePanelPendingDirectiveHold(bus, body = {}) {
+  const messageId = typeof body?.messageId === 'string' && body.messageId ? body.messageId : null;
+  const { session, row } = assertMutablePanelPending(bus, messageId);
+  messagesAgg.setOutboxEditHold(bus.store, row.outbox.id, null);
+  bus.dispatch.clearEditHoldTimer(row.outbox.id);
+  const pending = panelPendingDirective(bus);
+  bus.eventSink.emitDirectiveUpdate({
+    scope: 'panel-private',
+    groupId: null,
+    conversationId: session.id,
+    messageId: row.message.id,
+    action: 'unheld',
+    directive: pending,
+  });
+  bus.pump();
+  return { pending };
+}
+
+export function editPanelPendingDirective(bus, body = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['text', 'messageId'].includes(k))) {
+    throw Object.assign(new Error('编辑指令参数无效'), { status: 400 });
+  }
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text || text.length > 48000) throw Object.assign(new Error('消息须为 1–48000 字符'), { status: 400 });
+  const messageId = typeof body.messageId === 'string' && body.messageId ? body.messageId : null;
+  const { session, row } = assertMutablePanelPending(bus, messageId);
+  const updatedMessage = panelAgg.updatePendingPrivateDirective(bus.store, {
+    outboxId: row.outbox.id,
+    messageId: row.message.id,
+    text,
+  });
+  if (!updatedMessage) {
+    throw Object.assign(new Error('指令已被接收执行，无法编辑或撤回'), { status: 409, code: 'ALREADY_ACCEPTED' });
+  }
+  bus.dispatch.clearEditHoldTimer(row.outbox.id);
+  const pending = panelPendingDirective(bus);
+  bus.eventSink.emitDirectiveUpdate({
+    scope: 'panel-private',
+    groupId: null,
+    conversationId: session.id,
+    messageId: updatedMessage.id,
+    action: 'edited',
+    directive: pending,
+    message: updatedMessage,
+  });
+  bus.pump();
+  return { pending, message: updatedMessage };
+}
+
+export function withdrawPanelPendingDirective(bus, body = {}) {
+  const messageId = typeof body?.messageId === 'string' && body.messageId ? body.messageId : null;
+  const { session, row } = assertMutablePanelPending(bus, messageId);
+  const withdrawn = panelAgg.withdrawPendingPrivateDirective(bus.store, {
+    outboxId: row.outbox.id,
+    messageId: row.message.id,
+  });
+  if (!withdrawn) {
+    throw Object.assign(new Error('指令已被接收执行，无法编辑或撤回'), { status: 409, code: 'ALREADY_ACCEPTED' });
+  }
+  bus.dispatch.clearEditHoldTimer(row.outbox.id);
+  bus.eventSink.recordPanelEvent(session.id, {
+    type: 'framework.directive_withdrawn',
+    messageId: row.message.id,
+    seq: row.message.seq,
+  });
+  bus.eventSink.emitDirectiveUpdate({
+    scope: 'panel-private',
+    groupId: null,
+    conversationId: session.id,
+    messageId: row.message.id,
+    action: 'withdrawn',
+    directive: null,
+  });
+  return { withdrawn: true, messageId: row.message.id };
+}
+
+export async function interruptPanelPendingDirective(bus, body = {}) {
+  const messageId = typeof body?.messageId === 'string' && body.messageId ? body.messageId : null;
+  const { session, row } = assertMutablePanelPending(bus, messageId);
+  messagesAgg.setOutboxEditHold(bus.store, row.outbox.id, null);
+  bus.dispatch.clearEditHoldTimer(row.outbox.id);
+  bus.eventSink.emitDirectiveUpdate({
+    scope: 'panel-private',
+    groupId: null,
+    conversationId: session.id,
+    messageId: row.message.id,
+    action: 'interrupting',
+    directive: panelPendingDirective(bus),
+  });
+  const result = await stopPanel(bus);
+  bus.pump();
+  return { interrupted: true, messageId: row.message.id, stopped: result.stopped };
+}
+
+/** 停止 Panel Agent 私聊运行:两段式主动停机（3s 礼貌中断 → stopHost 强杀兜底）。 */
 export async function stopPanel(bus) {
   const agent = bus.panelAgent();
   if (!agent) return { stopped: [] };
-  const active = [...bus.running.values()].filter(item => item.endpoint.owner_kind === 'panel_agent' && item.endpoint.context === 'private');
-  for (const item of active) item.abort.abort();
-  await Promise.allSettled(active.map(item => item.done));
-  return { stopped: active.map(item => item.turnId) };
+  const activeIds = [...bus.running.values()]
+    .filter(item => item.endpoint.owner_kind === 'panel_agent' && item.endpoint.context === 'private')
+    .map(item => item.turnId);
+  await bus.stopWhere(endpoint => endpoint.owner_kind === 'panel_agent' && endpoint.context === 'private');
+  return { stopped: activeIds };
 }
 
 /**
@@ -404,6 +678,7 @@ export function resetPanelPrivateSession(bus) {
     conversationsAgg.clearSessionsForPanelAgent(bus.store, panelAgent.id, { privateOnly: true });
     conversationsAgg.resetBindings(bus.store, session.id);
   });
+  bus.toolApprovals.clearSessionAllowlist(session.id);
   bus.events.panel(session.id, {
     type: 'framework.session_reset',
     previousSession,

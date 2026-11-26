@@ -1,7 +1,7 @@
 /**
  * Panel Agent 域 API 类型:面板代理、私聊消息、流式片段、未读投影与附件 DTO。
  */
-import type { Group, TeamRequest, TeamRequestReceipt } from './core';
+import type { Group, PendingDirective, TeamRequest, TeamRequestReceipt } from './core';
 
 export type PanelAccess = 'read-only' | 'workspace-write' | 'full-access';
 
@@ -14,6 +14,7 @@ export interface PanelAgent {
   reasoning_effort: string | null;
   workspace: string | null;
   access: PanelAccess;
+  approval_mode?: 'auto' | 'ask' | null;
   created: string;
   updated: string;
 }
@@ -93,6 +94,7 @@ export interface PanelAgentState {
   streaming?: PanelStream[];
   running: Array<{ endpoint: string; groupId: string | null; turnId: string; created?: string | null }>;
   unknown: Array<{ turn_id: string; group_id: string | null; detail?: string }>;
+  pendingDirective?: PendingDirective | null;
 }
 
 export interface PanelStream {

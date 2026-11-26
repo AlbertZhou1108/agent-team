@@ -8,6 +8,7 @@
 // - 能力要求只来自结构化参数（requiredCapabilities / minContextWindow）与结构化媒体事实，
 //   不隐式代选成员。
 import { LEGACY_MEMBER_CAPABILITIES, canonicalMemberCapabilityId } from './capabilities.mjs';
+import { normalizeApprovalMode } from '../core/approval-decisions.mjs';
 
 /** 统一能力词表：执行维三位 + 模型模态位 + 浏览器工具位。 */
 export const ROUTING_CAPABILITY_IDS = Object.freeze([
@@ -80,6 +81,9 @@ export function normalizeMemberPolicyPatch(groupPolicy, patch = {}) {
   if (patch.allowBrowser !== undefined) {
     if (typeof patch.allowBrowser !== 'boolean') throw new Error('成员浏览器授权无效');
     next.allowBrowser = patch.allowBrowser;
+  }
+  if (patch.approvalMode !== undefined) {
+    next.approvalMode = normalizeApprovalMode(patch.approvalMode, { allowNull: true });
   }
   return next;
 }
@@ -223,6 +227,12 @@ export function buildCapabilityCard({ member = null, selection = null, catalog =
       mode: policy?.effective ?? null,
       reason: policy?.reason ?? null,
       browserReason: policy?.browserReason ?? null,
+    },
+    approval: {
+      mode: policy?.approvalMode ?? 'auto',
+      requested: policy?.requestedApprovalMode ?? null,
+      supported: policy?.approvalSupported === true,
+      reason: policy?.approvalReason ?? null,
     },
     effectiveCapabilities: {
       'exec.read': exec['exec.read'],

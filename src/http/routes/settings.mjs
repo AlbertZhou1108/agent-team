@@ -65,6 +65,15 @@ export function settingsRoutes(context) {
                 }
                 return bus.worktreeSettings();
             } },
+        { methods: ["GET", "POST", "PUT"], archived: false, matches: url => (url.pathname === '/api/settings/dispatch'), handle: async () => {
+                if (request.method === 'POST' || request.method === 'PUT') {
+                    if (!(request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json'))
+                        return fail(415, '需要 application/json');
+                    try { return bus.updateDispatchSettings(await readJsonBody(request)); }
+                    catch (error) { return fail(400, error.message); }
+                }
+                return bus.dispatchSettings();
+            } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/model-policy/defaults'), handle: async () => { let value; value = bus.queryDefaults(); return value; } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/model-policy'), handle: async () => { let value; value = bus.modelPolicy(); return value; } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/model-policy/presets'), handle: async () => { let value; value = bus.modelPolicyPresets(); return value; } },

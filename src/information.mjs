@@ -245,7 +245,7 @@ export class Information {
   listMessages({ groupId, after = 0, limit = 50, senderId = null, schema = CONTEXT_SCHEMA_VERSION }) {
     const cap = clampInt(Number.isInteger(limit) ? limit : 50, 1, MAX_MESSAGE_PAGE);
     const params = [groupId, after];
-    let where = 'm.group_id=? AND m.seq>?';
+    let where = 'm.group_id=? AND m.withdrawn IS NULL AND m.seq>?';
     if (senderId) { where += ' AND m.sender=?'; params.push(senderId); }
     params.push(cap + 1);
     const rows = this.store.all(
@@ -266,7 +266,7 @@ export class Information {
   readBody({ groupId, messageId, hash, offset = 0, bodyLimit = 1024, schema = CONTEXT_SCHEMA_VERSION }) {
     if (typeof messageId !== 'string' || !messageId.trim()) throw new Error('缺少正文消息ID');
     const row = messagesAgg.byIdInGroup(this.store, messageId, groupId);
-    if (!row) throw new Error('消息不存在、已被删除或不属于当前团队');
+    if (!row || row.withdrawn) throw new Error('消息不存在、已被删除或不属于当前团队');
     return expandMessageText(row, { hash, offset, bodyLimit, schema });
   }
 

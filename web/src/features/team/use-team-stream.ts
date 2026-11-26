@@ -7,7 +7,7 @@ import {
   toValue,
 } from 'vue';
 import { openEventStream, type EventStreamHandle } from '@/features/streams/use-event-stream';
-import type { MessageRow, TeamStream } from '@/shared/api/raw-types';
+import type { MessageRow, PendingDirective, TeamStream } from '@/shared/api/raw-types';
 
 export type TeamStreamEvent = {
   type:
@@ -18,11 +18,21 @@ export type TeamStreamEvent = {
     | 'phase'
     | 'complete'
     | 'cancelled'
-    | 'error';
+    | 'error'
+    | 'directive-update'
+    | 'pending-queue-update';
   stream?: TeamStream;
   streams?: TeamStream[];
   delta?: string;
   replace?: boolean;
+  action?: string;
+  groupId?: string | null;
+  messageId?: string;
+  directive?: PendingDirective | null;
+  message?: MessageRow;
+  id?: string;
+  queueKind?: string;
+  state?: string;
 };
 
 export type TeamStreamingState = Record<string, TeamStream>;
@@ -39,6 +49,9 @@ export function reduceTeamStream(
   event: TeamStreamEvent,
   groupId: string,
 ): TeamStreamingState {
+  if (event.type === 'directive-update' || event.type === 'pending-queue-update') {
+    return state;
+  }
   if (event.type === 'snapshot') {
     return Object.fromEntries(
       (event.streams ?? [])
@@ -109,6 +122,8 @@ export type UseTeamStreamOptions = {
   /** 已加载消息行：完成态在消息落库后从在飞列表移除。 */
   rows: () => MessageRow[];
   refetch: () => Promise<unknown>;
+  onDirectiveUpdate?: (event: TeamStreamEvent) => void;
+  onPendingQueueUpdate?: (event: TeamStreamEvent) => void;
   schedule?: (run: () => void) => number;
   cancel?: (id: number) => void;
 };
@@ -129,6 +144,14 @@ export function useTeamStream(options: UseTeamStreamOptions) {
   }
 
   function accept(event: TeamStreamEvent) {
+    if (event.type === 'directive-update') {
+      options.onDirectiveUpdate?.(event);
+      return;
+    }
+    if (event.type === 'pending-queue-update') {
+      options.onPendingQueueUpdate?.(event);
+      return;
+    }
     const next = reduceTeamStream(
       streaming.value,
       event,
@@ -166,7 +189,7 @@ export function useTeamStream(options: UseTeamStreamOptions) {
       schedule: options.schedule,
       cancel: options.cancel,
       flushImmediately: (event) =>
-        ['complete', 'cancelled', 'error', 'snapshot'].includes(event.type),
+        ['complete', 'cancelled', 'error', 'snapshot', 'directive-update', 'pending-queue-update'].includes(event.type),
     });
   }
 

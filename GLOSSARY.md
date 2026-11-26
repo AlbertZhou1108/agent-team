@@ -142,11 +142,19 @@ The archive switch (`groups.state`). Stops delivery; history is preserved and re
 A local panel identity with one private user session, observer relations to every team, and optional main control (takeover/handback) of a team's coordination.
 
 **Directive / 用户指令**:
-A user statement sent through the trusted entry (`/direct`, panel input) with a persistent idempotent operation number. Before the host accepts it, a user directive may be edited in place or withdrawn (removed from delivery and excluded from future model context while preserving message numbering); once accepted it is immutable.
+A user statement sent through the trusted entry (`/direct`, panel input) with a persistent idempotent operation number. Each active conversation holds at most one pending user directive at a time; before the host accepts it, a pending directive may be held during inline edit, edited in place, withdrawn (removed from delivery and excluded from future model context while preserving message numbering), or promoted to trigger Mid-run steering; once accepted it is immutable.
 
 **Mid-run steering / 中途纠偏**:
-An explicit user action that interrupts an active turn and dispatches a new user directive only after the previous turn is confirmed stopped. If stopping cannot be verified, the framework falls back to `Unknown runtime` and keeps the new directive queued rather than risking concurrent execution.
+An explicit user action that stops an active turn (polite interrupt followed by framework-enforced child process-tree termination if needed) and dispatches the new user directive immediately once the previous turn is stopped. `Unknown runtime` applies only to unrecoverable process anomalies (such as a server crash or restart) rather than normal user interrupts.
 _Avoid_: 强行并发重跑、跳过停机确认
+
+**Edit hold / 编辑暂挂锁**:
+A temporary dispatch lock placed on an unaccepted user directive while the user edits it inline, preventing the dispatcher from consuming or delivering it even if the running turn finishes; cleared upon save, cancel, or heartbeat expiry.
+_Avoid_: 草稿状态、永久暂停队列
+
+**Tool approval / 工具审批**:
+An opt-in runtime gate on capable hosts that pauses high-risk host actions (shell execution and file writes) in the unified pending drawer until the user allows once, allows similar actions for the current session, or denies; read-only operations are not intercepted, and unsupported hosts declare `approvalSupported: false` rather than faking approvals.
+_Avoid_: 互动卡、静态权限策略、伪造审批
 
 **Worktree checkpoint / 工作树存档点**:
 A framework-recorded snapshot of a managed member worktree's file state stored outside the member branch's commit history. Rolling back restores the worktree files to a chosen checkpoint and notifies the member as a system fact (keeping conversation history unless the user explicitly resets it); automatic checkpoints and rollback apply only to managed worktrees, never to the shared main workspace.

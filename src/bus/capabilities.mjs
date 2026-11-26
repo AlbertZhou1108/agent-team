@@ -6,6 +6,7 @@
 // - 名片展示用已探测缓存（peek，不触发探测）；执行前二次复核才刷新目录；
 // - 本模块不决定投递顺序与落账，调度层复用 setDeliveryError/emit 语义。
 import * as routing from '../hosts/capability-routing.mjs';
+import { effectiveApprovalMode } from '../core/approval-decisions.mjs';
 import * as teamsAgg from '../aggregates/teams.mjs';
 import * as conversationsAgg from '../aggregates/conversations.mjs';
 import * as externalAgg from '../aggregates/external-control.mjs';
@@ -81,6 +82,16 @@ export class CapabilityService {
       toolBrowser = report.toolBrowser === true;
       browserReason = toolBrowser ? null : (report.browserReason ?? '已开启浏览器授权，但当前宿主未检测到可用的浏览器/Computer Use 工具');
     }
+    const host = this.bus.hosts.get(member.host);
+    const approvalSupported = report.approvalSupported === true || host?.approvalSupported === true;
+    const approval = effectiveApprovalMode({
+      groupMode: group?.approval_mode ?? 'auto',
+      memberMode: member?.approval_mode ?? null,
+      approvalSupported,
+    });
+    const approvalReason = approval.supported
+      ? null
+      : (report.approvalReason ?? host?.approvalReason ?? '该宿主依赖静态执行策略，不支持运行时逐次工具审批');
     return {
       requested: request.ceiling,
       ceiling: request.ceiling,
@@ -91,6 +102,10 @@ export class CapabilityService {
       allowBrowser: effective === 'communication' ? false : request.allowBrowser,
       toolBrowser: effective === 'communication' ? false : toolBrowser,
       browserReason,
+      approvalSupported: approval.supported,
+      approvalMode: effective === 'communication' ? 'auto' : approval.effective,
+      requestedApprovalMode: approval.requested,
+      approvalReason,
     };
   }
 
@@ -105,6 +120,10 @@ export class CapabilityService {
       allowBrowser: false,
       toolBrowser: false,
       browserReason: 'communication 策略下浏览器/Computer Use 工具一律禁用',
+      approvalSupported: false,
+      approvalMode: 'auto',
+      requestedApprovalMode: group?.approval_mode ?? 'auto',
+      approvalReason: null,
     };
   }
 
@@ -131,6 +150,7 @@ export class CapabilityService {
     teamsAgg.updateMemberExecutionPolicy(this.bus.store, { memberId: member.id, effectivePolicy: effective, capabilities, reason });
     if (previousEffective !== null && capabilityChanged) {
       conversationsAgg.clearSessionsForMember(this.bus.store, member.id);
+      this.bus.toolApprovals?.clearSessionAllowlistForMember(member.id);
       this.bus.notify(group.id, member.id,
         `执行能力已更新为 ${effective}（${capabilities.join(', ') || '无项目能力'}）${reason ? `：${reason}` : ''}`);
     }

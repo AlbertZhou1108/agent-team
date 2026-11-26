@@ -189,7 +189,13 @@ export async function startServer({ directory, port = 0, hosts, configFile }) {
       const fail = (status, text) => { response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }); response.end(text); };
       const failJson = (status, error) => {
         response.writeHead(status, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+        const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+          ? error.code
+          : undefined;
+        response.end(JSON.stringify({
+          ...(code ? { code } : {}),
+          error: error instanceof Error ? error.message : String(error),
+        }));
       };
       try {
         const actualPort = panel.address().port;

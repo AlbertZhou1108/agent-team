@@ -35,10 +35,19 @@ import type {
   InteractionKind,
 } from '@/shared/api/raw-types';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   interaction: Interaction;
   /** 卡片成为消息本体时,用它补回「谁在什么时候发起」;有锚点气泡时由气泡承担,不传。 */
   anchor?: { senderName: string; createdAt: string };
+  /** 嵌在统一待处理抽屉内时去掉外层边框卡片壳，避免视觉双层叠加。 */
+  embedded?: boolean;
+}>(), {
+  anchor: undefined,
+  embedded: false,
+});
+
+const emit = defineEmits<{
+  answered: [];
 }>();
 
 const actionInteractionKinds = new Set(['takeover', 'handback', 'group_create', 'group_add', 'group_delete', 'member_model', 'member_policy']);
@@ -205,6 +214,8 @@ async function refresh() {
     queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
     queryClient.invalidateQueries({ queryKey: ['interactions', props.interaction.group_id] }),
     queryClient.invalidateQueries({ queryKey: ['interactions', 'panel'] }),
+    queryClient.invalidateQueries({ queryKey: ['team-pending-queue'] }),
+    queryClient.invalidateQueries({ queryKey: ['panel-agent', 'pending-queue'] }),
     queryClient.invalidateQueries({ queryKey: ['messages', props.interaction.group_id] }),
   ]);
 }
@@ -215,6 +226,7 @@ async function decide(answer: InteractionAnswer | InteractionFlowSubmission) {
   try {
     await api.answerInteraction(props.interaction.id, answer);
     await refresh();
+    emit('answered');
   } catch (error) {
     toast.error('答复失败', { description: String(error) });
   } finally {
@@ -265,9 +277,9 @@ async function submitInput() {
 
 <template>
   <Item
-    variant="outline"
+    :variant="embedded ? 'default' : 'outline'"
     size="sm"
-    class="items-start"
+    :class="embedded ? 'items-start border-0 bg-transparent p-0' : 'items-start'"
     data-testid="interaction-card"
     :id="`interaction-${interaction.id}`"
     tabindex="-1"

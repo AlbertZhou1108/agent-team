@@ -8,6 +8,7 @@ import { Telemetry } from './telemetry.mjs';
 import { MessageDispatch } from './message-dispatch.mjs';
 import { BusQueries } from './bus-queries.mjs';
 import { ToolStreams } from './tools/streams.mjs';
+import { EventSink } from './events/sink.mjs';
 import { toolsFor } from './tools/registry.mjs';
 import { panelToolsFor } from './tools/panel.mjs';
 import { Collaboration } from './collaboration.mjs';
@@ -18,6 +19,7 @@ import { Attachments } from './attachments.mjs';
 import { PanelSessions } from './panel-sessions.mjs';
 import { TurnExecutor } from './turn-executor.mjs';
 import { ToolDispatch } from './tools/dispatch.mjs';
+import { ToolApprovals, APPROVAL_REQUEST_TOOL_SCHEMA } from './tool-approvals.mjs';
 import { ArchiveSnapshots } from './archive-snapshots.mjs';
 import { Notes } from './notes.mjs';
 import { ControlPlane } from './control-plane.mjs';
@@ -54,10 +56,17 @@ export class Bus extends EventEmitter {
     this.deletingGroups = new Set();
     this.closing = false;
     this.toolStreams = new ToolStreams(this);
+    this.eventSink = new EventSink({
+      eventLog: this.events,
+      toolStreams: this.toolStreams,
+      emitBusEvent: (event, payload) => this.emit(event, payload),
+      isClosing: () => this.closing,
+    });
     this.interactions = new Interactions(this);
     this.attachments = new Attachments(this);
     this.panel = new PanelSessions(this);
     this.toolDispatch = new ToolDispatch(this);
+    this.toolApprovals = new ToolApprovals(this);
     this.lifecycle = new GroupLifecycle(this);
     this.dispatch = new MessageDispatch(this);
     this.queries = new BusQueries(this);
@@ -84,6 +93,7 @@ export class Bus extends EventEmitter {
   failToolMessageStream(turnId, name, args, error, preferredCallId = null) { this.toolStreams.failToolMessageStream(turnId, name, args, error, preferredCallId); }
   discardToolStreamRun(turnId, type = 'cancelled', error = null) { this.toolStreams.discardToolStreamRun(turnId, type, error); }
   start() {
+    this.toolApprovals.recoverOnStart();
     this.teamDirectives.recoverOutputs();
     this.maintenance.start();
     this.pump();
@@ -149,6 +159,12 @@ export class Bus extends EventEmitter {
   panelPrivateTurn(...args) { return this.panel.panelPrivateTurn(...args); }
   panelHomeSummaryTurn(...args) { return this.panel.panelHomeSummaryTurn(...args); }
   resetPanelPrivateSession(...args) { return this.panel.resetPanelPrivateSession(...args); }
+  panelPendingDirective(...args) { return this.panel.panelPendingDirective(...args); }
+  holdPanelPendingDirective(...args) { return this.panel.holdPanelPendingDirective(...args); }
+  releasePanelPendingDirectiveHold(...args) { return this.panel.releasePanelPendingDirectiveHold(...args); }
+  editPanelPendingDirective(...args) { return this.panel.editPanelPendingDirective(...args); }
+  withdrawPanelPendingDirective(...args) { return this.panel.withdrawPanelPendingDirective(...args); }
+  interruptPanelPendingDirective(...args) { return this.panel.interruptPanelPendingDirective(...args); }
   stopPanel(...args) { return this.panel.stopPanel(...args); }
   resolvePanelRuntime(...args) { return this.panel.resolvePanelRuntime(...args); }
   panelInteractionAnchor(...args) { return this.panel.panelInteractionAnchor(...args); }
@@ -162,6 +178,8 @@ export class Bus extends EventEmitter {
 
   decideInteraction(...args) { return this.interactions.decideInteraction(...args); }
   decideActionInteraction(...args) { return this.interactions.decideActionInteraction(...args); }
+  pendingQueue(...args) { return this.toolApprovals.pendingQueue(...args); }
+  resolveToolApproval(...args) { return this.toolApprovals.resolveApproval(...args); }
   deliverOutcomeSafe(...args) { return this.interactions.deliverOutcomeSafe(...args); }
   memberInteractionAnchor(...args) { return this.interactions.memberInteractionAnchor(...args); }
   requestGroupAction(...args) { return this.interactions.requestGroupAction(...args); }
@@ -184,6 +202,7 @@ export class Bus extends EventEmitter {
   addMember(...args) { return this.lifecycle.addMember(...args); }
   addMemberSync(...args) { return this.lifecycle.addMemberSync(...args); }
   applyMemberPolicy(...args) { return this.lifecycle.applyMemberPolicy(...args); }
+  updateGroupApprovalMode(...args) { return this.lifecycle.updateGroupApprovalMode(...args); }
   listWorktrees(...args) { return this.lifecycle.listWorktrees(...args); }
   mergeMemberWorktree(...args) { return this.lifecycle.mergeMemberWorktree(...args); }
   removeMemberWorktree(...args) { return this.lifecycle.removeMemberWorktree(...args); }
@@ -213,6 +232,8 @@ export class Bus extends EventEmitter {
   updateAttachmentSettings(...args) { return this.appSettings.updateAttachmentSettings(...args); }
   worktreeSettings(...args) { return this.appSettings.worktreeSettings(...args); }
   updateWorktreeSettings(...args) { return this.appSettings.updateWorktreeSettings(...args); }
+  dispatchSettings(...args) { return this.appSettings.dispatchSettings(...args); }
+  updateDispatchSettings(...args) { return this.appSettings.updateDispatchSettings(...args); }
   // 附件模块薄转发;bindTx 只允许在 Store transaction 内经 bus.attachments 调用。
   attachmentUpload(...args) { return this.attachments.upload(...args); }
   attachmentRead(...args) { return this.attachments.read(...args); }
@@ -275,6 +296,8 @@ export class Bus extends EventEmitter {
     this.closing = true;
     // 先停表：定时器若在 store 关闭后触发会拿到已关闭的连接。
     this.maintenance.stop();
+    this.dispatch.clearEditHoldTimers();
+    this.toolApprovals.clearAllSessionAllowlists();
     this.models.abort();
     await Promise.allSettled([...this.hosts.values()].map(host => host.cancelProbe?.()));
     await this.stopWhere(() => true);
@@ -287,11 +310,15 @@ export class Bus extends EventEmitter {
   }
   endpointTools(id, key) {
     if (this.store.conversationById(id)?.context === 'archive-summary') return [];
+    const live = this.running.get(id);
+    const includeClaudeApprovalTool = live?.policy?.approvalMode === 'ask' && live?.actor?.host === 'claude';
     if (this.store.conversationById(id)?.owner_kind === 'panel_agent') {
       const { session } = this.store.authenticatePanelSession(id, key);
-      return panelToolsFor(session.context);
+      const base = panelToolsFor(session.context);
+      return includeClaudeApprovalTool ? [...base, APPROVAL_REQUEST_TOOL_SCHEMA] : base;
     }
     const e = this.store.authenticate(id, key);
-    return toolsFor(this.store.member(e.member_id).role, e.context);
+    const base = toolsFor(this.store.member(e.member_id).role, e.context);
+    return includeClaudeApprovalTool ? [...base, APPROVAL_REQUEST_TOOL_SCHEMA] : base;
   }
 }

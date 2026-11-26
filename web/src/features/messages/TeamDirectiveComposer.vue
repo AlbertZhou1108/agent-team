@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/vue-query';
 import MessageComposer from '@/components/ai-elements/MessageComposer.vue';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { queryKeys } from '@/features/query-keys';
 import { useTeamDirectiveStore } from '@/stores/team-directives';
 const props = defineProps<{
   groupId: string;
@@ -13,6 +14,9 @@ const props = defineProps<{
   inCoordination?: boolean;
   activeSessionLabel?: string;
   mentions?: Array<{ id: string; name: string; role?: string }>;
+  running?: boolean;
+  stopping?: boolean;
+  hasPendingDirective?: boolean;
 }>();
 const placeholder = computed(() =>
   props.inCoordination
@@ -21,21 +25,25 @@ const placeholder = computed(() =>
 );
 let mounted = true;
 onBeforeUnmount(() => { mounted = false; });
-const emit = defineEmits<{ sent: [] }>();
+const emit = defineEmits<{ sent: []; stop: [] }>();
 const store = useTeamDirectiveStore();
 const client = useQueryClient();
 const entry = computed(() => store.entry(props.groupId));
 const draft = computed({ get: () => entry.value.draft, set: text => store.setDraft(props.groupId, text) });
 async function send() {
-  if (props.archived || !props.controllerId) return;
+  if (props.archived || !props.controllerId || props.hasPendingDirective) return;
   const groupId = props.groupId;
   const result = await store.send(groupId, props.controllerId);
-  if (!result) return;
+  if (!result) {
+    void client.invalidateQueries({ queryKey: queryKeys.teamPendingDirective(groupId) });
+    return;
+  }
   void client.invalidateQueries({ queryKey: ['group', groupId] });
   void client.invalidateQueries({ queryKey: ['home-summary'] });
   void client.invalidateQueries({ queryKey: ['panel-agent'] });
   void client.invalidateQueries({ queryKey: ['messages', groupId] });
-  void client.invalidateQueries({ queryKey: ['team-directives', groupId] });
+  void client.invalidateQueries({ queryKey: queryKeys.teamDirectives(groupId) });
+  void client.invalidateQueries({ queryKey: queryKeys.teamPendingDirective(groupId) });
   if (mounted) emit('sent');
 }
 </script>
@@ -50,10 +58,22 @@ async function send() {
     <Alert v-if="entry.error" variant="destructive" class="mx-4 w-auto">
       <AlertDescription class="flex items-center gap-2">
         <span class="flex-1">{{ entry.error }}</span>
-        <Button size="sm" variant="outline" :disabled="entry.sending || archived || !controllerId" @click="send">重试发送</Button>
+        <Button size="sm" variant="outline" :disabled="entry.sending || archived || !controllerId || hasPendingDirective" @click="send">重试发送</Button>
       </AlertDescription>
     </Alert>
-    <MessageComposer v-model="draft" label="发送给主 Agent" :placeholder="placeholder" :mentions="mentions"
-      :sending="entry.sending" :disabled="archived || !controllerId" @submit="send" />
+    <MessageComposer
+      v-model="draft"
+      label="发送给主 Agent"
+      :placeholder="placeholder"
+      :mentions="mentions"
+      :sending="entry.sending"
+      :running="Boolean(running)"
+      :stoppable="true"
+      :stopping="Boolean(stopping)"
+      :queue-locked="Boolean(hasPendingDirective)"
+      :disabled="archived || !controllerId"
+      @submit="send"
+      @stop="emit('stop')"
+    />
   </div>
 </template>

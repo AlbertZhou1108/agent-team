@@ -31,6 +31,7 @@ export function panelAgentState(bus, summary = false) {
       .map(item => ({ endpoint: item.endpoint.id, groupId: item.activeTeamId ?? item.endpoint.group_id ?? null, turnId: item.turnId, created: item.created ?? null })),
     unknown: bus.panelUnknown(),
     streaming: bus.panelStreaming(agent.id),
+    pendingDirective: bus.panelPendingDirective(),
   };
 }
 

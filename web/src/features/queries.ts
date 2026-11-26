@@ -269,6 +269,54 @@ export function useInteractionsQuery(groupId: MaybeRefOrGetter<string | undefine
   });
 }
 
+export function useDispatchSettingsQuery() {
+  return useQuery({
+    queryKey: queryKeys.dispatchSettings,
+    queryFn: ({ signal }) => api.dispatchSettings(signal),
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useTeamPendingDirectiveQuery(groupId: MaybeRefOrGetter<string | undefined>) {
+  return useQuery({
+    queryKey: computed(() => queryKeys.teamPendingDirective(toValue(groupId))),
+    queryFn: async ({ signal }) => (await api.teamPendingDirective(toValue(groupId)!, signal)).pending,
+    enabled: computed(() => Boolean(toValue(groupId))),
+    refetchInterval: QUERY_POLLING.slow,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useTeamPendingQueueQuery(groupId: MaybeRefOrGetter<string | undefined>) {
+  return useQuery({
+    queryKey: computed(() => queryKeys.teamPendingQueue(toValue(groupId))),
+    queryFn: ({ signal }) => api.teamPendingQueue(toValue(groupId)!, signal),
+    enabled: computed(() => Boolean(toValue(groupId))),
+    refetchInterval: QUERY_POLLING.slow,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function usePanelPendingDirectiveQuery(enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    queryKey: queryKeys.panelPendingDirective,
+    queryFn: async ({ signal }) => (await api.panelPendingDirective(signal)).pending,
+    enabled: computed(() => toValue(enabled)),
+    refetchInterval: QUERY_POLLING.slow,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function usePanelPendingQueueQuery(enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    queryKey: queryKeys.panelPendingQueue,
+    queryFn: ({ signal }) => api.panelPendingQueue(signal),
+    enabled: computed(() => toValue(enabled)),
+    refetchInterval: QUERY_POLLING.slow,
+    refetchOnWindowFocus: false,
+  });
+}
+
 export function usePanelInteractionsQuery() {
   return useQuery({
     queryKey: queryKeys.panelInteractions,

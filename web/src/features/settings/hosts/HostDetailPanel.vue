@@ -29,8 +29,10 @@ import {
   detailBanner,
   detailCapabilities,
   detailFacts,
+  detailRuntimeCapabilities,
   desktopAvailability,
   HOST_LABELS,
+  runtimeCapabilityVariant,
 } from './host-view-model';
 import type { HostCapability, HostKind } from './host-view-model';
 
@@ -63,13 +65,40 @@ const statuses = useQuery({
   refetchOnWindowFocus: false,
 });
 
+const hostInfos = useQuery({
+  queryKey: ['host-statuses-info'],
+  queryFn: () => api.hostStatuses(),
+  retry: false,
+  staleTime: 30000,
+  gcTime: 30000,
+  refetchOnWindowFocus: false,
+});
+
+const catalogQuery = useQuery({
+  queryKey: computed(() => ['model-catalog', props.kind]),
+  queryFn: ({ signal }) => api.modelCatalog(false, signal, cliHostName(props.kind)),
+  retry: false,
+  staleTime: 60000,
+  gcTime: 60000,
+  refetchOnWindowFocus: false,
+});
+
 const application = computed(() => applications.data.value?.find(item => item.kind === props.kind));
-const cli = computed(() => statuses.data.value?.find(host => host.name === cliHostName(props.kind)));
+const cli = computed(() => {
+  const name = cliHostName(props.kind);
+  const probed = statuses.data.value?.find(host => host.name === name);
+  const info = hostInfos.data.value?.find(host => host.name === name);
+  return probed || info ? { ...(info ?? {}), ...(probed ?? {}), capabilities: info?.capabilities ?? probed?.capabilities } as NonNullable<typeof probed> : undefined;
+});
+const hostCatalog = computed(() =>
+  catalogQuery.data.value?.hosts?.find(entry => entry.host === cliHostName(props.kind) && entry.ok)?.catalog,
+);
 
 const title = computed(() => `${HOST_LABELS[props.kind]} 桌面应用`);
 const availability = computed(() => desktopAvailability(application.value));
 const banner = computed(() => detailBanner(application.value));
 const capabilities = computed(() => detailCapabilities(props.kind, application.value, cli.value));
+const runtimeCapabilities = computed(() => detailRuntimeCapabilities(props.kind, cli.value, hostCatalog.value));
 const facts = computed(() => detailFacts(application.value));
 
 function message(error: unknown) {
@@ -229,6 +258,27 @@ async function installCli() {
             <p class="font-medium text-foreground">说明</p>
             <p class="mt-1">桌面主控用于指挥团队；内置引擎用于执行成员任务；CLI 适配器状态按探测结果展示。</p>
           </NoteBlock>
+
+          <h3 class="mt-1 text-sm font-semibold">宿主运行能力</h3>
+          <div
+            class="divide-y divide-border rounded-(--component-control-radius) border border-border bg-card"
+            data-testid="host-runtime-capabilities"
+          >
+            <div
+              v-for="item in runtimeCapabilities"
+              :key="item.key"
+              :data-capability-key="item.key"
+              class="flex items-start justify-between gap-3 px-3.5 py-2.5"
+            >
+              <div class="min-w-0 flex-1">
+                <p class="text-sm font-medium text-foreground">{{ item.label }}</p>
+                <p v-if="item.detail" class="mt-0.5 text-xs text-muted-foreground">{{ item.detail }}</p>
+              </div>
+              <Badge :variant="runtimeCapabilityVariant(item.state)" size="xs" class="shrink-0">
+                {{ item.value }}
+              </Badge>
+            </div>
+          </div>
         </div>
 
         <div class="flex flex-col gap-3">

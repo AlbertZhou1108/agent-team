@@ -250,11 +250,14 @@ export class ControlPlane {
         );
         this.wakePreviousController(takeover.previousBindingId, group);
         if (surfaceFollowsConversation(binding.surface) && binding.controller_cwd) {
-          externalAgg.requestControllerWorkspace(this.bus.store, {
+          const wsResult = externalAgg.requestControllerWorkspace(this.bus.store, {
             groupId: group.id,
             cwd: binding.controller_cwd,
             now,
           });
+          if (wsResult?.state === 'applied') {
+            this.bus.toolApprovals?.clearSessionAllowlistForGroup(group.id);
+          }
         }
         assignment = takeover.assignment;
       }

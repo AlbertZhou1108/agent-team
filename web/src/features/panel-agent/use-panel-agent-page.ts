@@ -1,10 +1,16 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { toast } from 'vue-sonner';
-import { useQuery, useQueryClient } from '@tanstack/vue-query';
+import { useQuery, useQueryClient, type InfiniteData } from '@tanstack/vue-query';
 import { notifyInteraction } from '@/features/messages/interaction-notification';
+import { usePendingDirectiveEditor } from '@/features/messages/use-pending-directive-editor';
 import { queryKeys } from '@/features/query-keys';
-import { usePanelAgentQuery, usePanelInteractionsQuery } from '@/features/queries';
+import {
+  usePanelAgentQuery,
+  usePanelInteractionsQuery,
+  usePanelPendingDirectiveQuery,
+  usePanelPendingQueueQuery,
+} from '@/features/queries';
 import { api } from '@/shared/api/client';
 import { usePanelStream } from './panel-stream-store';
 import { usePanelAgentStore } from '@/stores/panel-agent';
@@ -12,7 +18,10 @@ import { useUiStore } from '@/stores/ui';
 import type {
   ModelCatalogResponse,
   PanelAgent,
+  PanelAgentState,
+  PanelMessagePage,
   PanelTeamView,
+  ToolApprovalDecision,
 } from '@/shared/api/raw-types';
 import type { AvailableHost, PanelAgentForm } from './types';
 /**
@@ -30,8 +39,13 @@ export function usePanelAgentPage() {
   const ui = useUiStore();
   const panelQuery = usePanelAgentQuery();
   const interactionsQuery = usePanelInteractionsQuery();
+  const pendingDirectiveQuery = usePanelPendingDirectiveQuery();
+  const pendingQueueQuery = usePanelPendingQueueQuery();
   const client = useQueryClient();
   const panel = computed(() => panelQuery.data.value ?? null);
+  const pendingDirective = computed(() => pendingDirectiveQuery.data.value ?? panel.value?.pendingDirective ?? null);
+  const pendingQueueItems = computed(() => pendingQueueQuery.data.value?.items ?? []);
+  const approvalBusyId = ref<string | null>(null);
   const catalog = ref<ModelCatalogResponse | null>(null);
   // 模型目录变化很慢：同一会话里重复打开设置直接吃缓存，显式刷新才重新探测宿主。
   const catalogQuery = useQuery({
@@ -90,17 +104,85 @@ export function usePanelAgentPage() {
       null,
   );
 
+  function patchCachedPanelMessage(messageId: string, text: string) {
+    client.setQueryData<PanelAgentState>(queryKeys.panelState, (state) =>
+      state
+        ? {
+            ...state,
+            conversation: state.conversation.map((row) => (row.id === messageId ? { ...row, text } : row)),
+          }
+        : state,
+    );
+    client.setQueriesData<InfiniteData<PanelMessagePage>>(
+      { queryKey: ['panel-agent', 'records'] },
+      (data) =>
+        data
+          ? {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                messages: page.messages.map((row) => (row.id === messageId ? { ...row, text } : row)),
+              })),
+            }
+          : data,
+    );
+  }
+
+  function removeCachedPanelMessage(messageId: string) {
+    client.setQueryData<PanelAgentState>(queryKeys.panelState, (state) =>
+      state
+        ? {
+            ...state,
+            conversation: state.conversation.filter((row) => row.id !== messageId),
+          }
+        : state,
+    );
+    client.setQueriesData<InfiniteData<PanelMessagePage>>(
+      { queryKey: ['panel-agent', 'records'] },
+      (data) =>
+        data
+          ? {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                messages: page.messages.filter((row) => row.id !== messageId),
+              })),
+            }
+          : data,
+    );
+  }
+
   // 面板流单例连接由 panel-stream-store 持有：本页只订阅统一 reducer 后的事件做刷新/清理。
   let releasePanelStream: () => void = () => {};
   let stopPanelStream: () => void = () => {};
   onMounted(() => {
     releasePanelStream = panelStream.retain();
     stopPanelStream = panelStream.subscribe((event) => {
+      if (event.type === 'directive-update') {
+        if (event.directive !== undefined) {
+          client.setQueryData(queryKeys.panelPendingDirective, event.directive);
+        } else {
+          void pendingDirectiveQuery.refetch();
+        }
+        if (event.action === 'edited' && event.messageId && event.message?.text) {
+          patchCachedPanelMessage(event.messageId, event.message.text);
+        } else if (event.action === 'withdrawn' && event.messageId) {
+          removeCachedPanelMessage(event.messageId);
+        }
+        void panelQuery.refetch();
+        return;
+      }
+      if (event.type === 'pending-queue-update') {
+        void pendingQueueQuery.refetch();
+        void interactionsQuery.refetch();
+        return;
+      }
       if (event.stream?.context !== 'private') return;
       if (event.type === 'complete') {
-        void panelQuery.refetch().finally(() => panelStream.clearPrivate());
+        void Promise.all([panelQuery.refetch(), pendingDirectiveQuery.refetch(), pendingQueueQuery.refetch()])
+          .finally(() => panelStream.clearPrivate());
       } else if (event.type === 'cancelled' || event.type === 'error') {
-        void panelQuery.refetch();
+        void Promise.all([panelQuery.refetch(), pendingDirectiveQuery.refetch(), pendingQueueQuery.refetch()]);
       }
     });
   });
@@ -109,10 +191,13 @@ export function usePanelAgentPage() {
     releasePanelStream();
   });
 
-  const sending = computed(
+  const submitting = computed(
     () =>
       panelState.submitting ||
-      panelState.attachments.some((item) => item.status === 'uploading') ||
+      panelState.attachments.some((item) => item.status === 'uploading'),
+  );
+  const privateRunning = computed(
+    () =>
       Boolean(
         privateSessionId.value &&
           panel.value?.running.some(
@@ -120,14 +205,9 @@ export function usePanelAgentPage() {
           ),
       ),
   );
+  const sending = computed(() => submitting.value);
   const contextRunning = computed(
-    () =>
-      Boolean(
-        privateSessionId.value &&
-          panel.value?.running.some(
-            (item) => item.endpoint === privateSessionId.value,
-          ),
-      ) && privateRunningContext.value === (activeTeamId.value || null),
+    () => privateRunning.value && privateRunningContext.value === (activeTeamId.value || null),
   );
   // 运行卡计时锚点取自服务端记录的回合创建时间,刷新或重连不会归零。
   const runningSince = computed(
@@ -307,17 +387,13 @@ export function usePanelAgentPage() {
   }
   async function sendMessage() {
     const text = panelState.draft.trim();
-    // 附件-only 也是合法消息;上传中或失败时不发送。
-    if ((!text && !panelState.attachments.length) || sending.value || !panel.value?.agent) return;
+    // 附件-only 也是合法消息;上传中、失败或已存在待投递排队指令时不发送。
+    if ((!text && !panelState.attachments.length) || submitting.value || pendingDirective.value || !panel.value?.agent) return;
     if (panelState.attachments.some((item) => item.status !== 'ready')) return;
     actionError.value = '';
     try {
-      const pending = panelState.sendMessage(text, null);
-      // The user message is persisted before the host starts. Refresh now so it
-      // appears alongside the first SSE delta instead of waiting for completion.
-      await panelQuery.refetch();
-      await pending;
-      await panelQuery.refetch();
+      await panelState.sendMessage(text, null);
+      await Promise.all([panelQuery.refetch(), pendingDirectiveQuery.refetch()]);
     } catch {
       /* The store keeps the error and restores the draft when needed. */
     }
@@ -327,11 +403,44 @@ export function usePanelAgentPage() {
     actionError.value = '';
     try {
       await api.stopPanel();
-      await panelQuery.refetch();
+      await Promise.all([panelQuery.refetch(), pendingDirectiveQuery.refetch()]);
     } catch (error) {
       actionError.value = error instanceof Error ? error.message : String(error);
     } finally {
       stopping.value = false;
+    }
+  }
+
+  const directiveEditor = usePendingDirectiveEditor(pendingDirective, {
+    scopeKey: 'panel',
+    hold: (messageId) => api.holdPanelPendingDirective({ messageId }),
+    releaseHold: (messageId) => api.releasePanelPendingDirectiveHold({ messageId }),
+    saveEdit: async (messageId, text) => {
+      const result = await api.editPanelPendingDirective({ text, messageId });
+      patchCachedPanelMessage(messageId, result.message?.text ?? text);
+      return result;
+    },
+    withdraw: async (messageId) => {
+      const result = await api.withdrawPanelPendingDirective({ messageId });
+      removeCachedPanelMessage(messageId);
+      return result;
+    },
+    interrupt: (messageId) => api.interruptPanelPendingDirective({ messageId }),
+    onSettled: async () => {
+      await Promise.all([pendingDirectiveQuery.refetch(), panelQuery.refetch()]);
+    },
+  });
+
+  async function resolvePanelToolApproval(id: string, decision: ToolApprovalDecision) {
+    if (approvalBusyId.value) return;
+    approvalBusyId.value = id;
+    try {
+      await api.resolveToolApproval(id, decision);
+      await Promise.all([pendingQueueQuery.refetch(), panelQuery.refetch()]);
+    } catch (error) {
+      toast.error('处理审批失败', { description: error instanceof Error ? error.message : String(error) });
+    } finally {
+      approvalBusyId.value = null;
     }
   }
   function takeover(team: PanelTeamView) {
@@ -482,11 +591,13 @@ export function usePanelAgentPage() {
   );
 
   return {
-    panelQuery, panel, interactionsQuery, panelState, ui, editing, form,
+    panelQuery, panel, interactionsQuery, pendingDirective, pendingQueueItems, pendingQueueQuery,
+    approvalBusyId, directiveEditor, panelState, ui, editing, form,
     availableHosts, catalogLoading, catalogError, actionError, saving,
-    modelSaving, stopping, sending, contextRunning, runningSince,
+    modelSaving, stopping, sending, privateRunning, contextRunning, runningSince,
     conversationError, privateStreaming, clearingNotifications, confirmRequest,
     draft, activeTeamId, onAttach, onRemoveAttachment, sendMessage, stopTurn,
+    resolvePanelToolApproval,
     beginEdit, cancelEdit, saveAgent, updateAgentModel, loadCatalog, openTeam,
     takeover, handback, resolveRuntime, resetSession, clearNotifications, runConfirm, cancelConfirm,
   };

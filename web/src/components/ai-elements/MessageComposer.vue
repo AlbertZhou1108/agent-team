@@ -29,6 +29,10 @@ export type ComposerMention = { id: string; name: string; role?: string };
 
 const props = withDefaults(defineProps<{
   sending: boolean;
+  /** 对应会话有回合运行中时可显示纯图标停止按钮。 */
+  running?: boolean;
+  /** 单条排队锁：存在 1 条待投递指令时禁用发送与快捷键。 */
+  queueLocked?: boolean;
   disabled?: boolean;
   placeholder?: string;
   label?: string;
@@ -40,6 +44,8 @@ const props = withDefaults(defineProps<{
   /** 输入 @ 时可插入的成员;不提供时不启用提及补全。 */
   mentions?: ComposerMention[];
 }>(), {
+  running: false,
+  queueLocked: false,
   disabled: false,
   placeholder: '输入消息…',
   label: '消息',
@@ -133,18 +139,29 @@ const compactInput = ref<{ $el?: HTMLInputElement } | null>(null);
 let resize: { startY: number; startHeight: number } | undefined;
 const emit = defineEmits<{ submit: []; stop: []; attach: [files: File[]]; removeAttachment: [localId: string] }>();
 const { submit, onKeydown } = createComposerActions(
-  () => ({ draft: preparedDraft.value, sending: props.sending, disabled: props.disabled, hasAttachments: Boolean(props.attachments?.length) }),
+  () => ({
+    draft: preparedDraft.value,
+    sending: props.sending,
+    disabled: props.disabled,
+    queueLocked: props.queueLocked,
+    hasAttachments: Boolean(props.attachments?.length),
+  }),
   prepareSubmit,
 );
 
 // 附件上传中或失败时禁止发送;移除失败文件后即可发送剩余内容。
 const attachmentsBusy = computed(() => Boolean(props.attachments?.some(item => item.status !== 'ready')));
+const hasContent = computed(() => Boolean(preparedDraft.value.trim()) || Boolean(props.attachments?.length));
+const effectivePlaceholder = computed(() =>
+  props.queueLocked ? '已有指令排队中，可直接在上方编辑或撤回' : props.placeholder,
+);
 const canSubmit = computed(() => {
-  if (attachmentsBusy.value) return false;
-  const hasText = Boolean(preparedDraft.value.trim());
-  const hasAttachments = Boolean(props.attachments?.length);
-  return preparedDraft.value.length <= 48000 && (hasText || hasAttachments) && !props.sending && !props.disabled;
+  if (props.queueLocked || attachmentsBusy.value) return false;
+  return preparedDraft.value.length <= 48000 && hasContent.value && !props.sending && !props.disabled;
 });
+const showStopButton = computed(() =>
+  Boolean(props.stoppable && ((props.running && (props.queueLocked || !hasContent.value)) || (props.sending && !props.queueLocked))),
+);
 const collapsedAttachmentCount = computed(() => props.attachments?.length ?? 0);
 const canAttach = computed(() => Boolean(props.attachments));
 
@@ -273,7 +290,7 @@ function keyboardResize(event: KeyboardEvent) {
         ref="compactInput"
         v-model="draft"
         maxlength="48000"
-        :placeholder="placeholder"
+        :placeholder="effectivePlaceholder"
         :aria-label="label"
         :disabled="disabled"
         @keydown="composerKeydown"
@@ -293,15 +310,16 @@ function keyboardResize(event: KeyboardEvent) {
         >
           <ChevronUp />
         </InputGroupButton>
-        <!-- 运行中的发送按钮即停止入口,不再并列第二个停止按钮。 -->
+        <!-- 运行中停止按钮与发送按钮共用右侧主操作位（纯图标，0ms 原地切换）。 -->
         <InputGroupButton
-          v-if="sending && stoppable"
+          v-if="showStopButton"
           type="button"
           size="icon-sm"
           variant="secondary"
+          class="composer-stop-btn"
           :disabled="stopping"
-          :aria-label="stopping ? '正在停止' : '停止'"
-          :title="stopping ? '正在停止' : '停止'"
+          :aria-label="stopping ? '正在停止' : '停止当前回合'"
+          :title="stopping ? '正在停止' : '停止当前回合'"
           @click="emit('stop')"
         >
           <LoaderCircle v-if="stopping" class="animate-spin" />
@@ -313,7 +331,8 @@ function keyboardResize(event: KeyboardEvent) {
           size="icon-sm"
           variant="default"
           :disabled="!canSubmit"
-          :aria-label="sending ? '发送中' : '发送'"
+          :aria-label="sending ? '发送中' : queueLocked ? '已有指令排队中' : '发送'"
+          :title="queueLocked ? '已有指令排队中，可直接在上方编辑或撤回' : undefined"
         >
           <LoaderCircle v-if="sending" class="animate-spin" />
           <ArrowUp v-else />
@@ -427,7 +446,7 @@ function keyboardResize(event: KeyboardEvent) {
           v-model="draft"
           rows="2"
           maxlength="48000"
-          :placeholder="dragging ? '松开以添加附件' : placeholder"
+          :placeholder="dragging ? '松开以添加附件' : effectivePlaceholder"
           :aria-label="label"
           :disabled="disabled"
           class="max-h-none min-h-20 flex-none field-sizing-fixed"
@@ -463,15 +482,16 @@ function keyboardResize(event: KeyboardEvent) {
             >
               <ChevronDown />
             </InputGroupButton>
-            <!-- 运行中的发送按钮即停止入口,与折叠态保持同一位置和语义。 -->
+            <!-- 运行中停止按钮与发送按钮共用右侧主操作位（纯图标，0ms 原地切换）。 -->
             <InputGroupButton
-              v-if="sending && stoppable"
+              v-if="showStopButton"
               type="button"
               size="icon-sm"
               variant="secondary"
+              class="composer-stop-btn"
               :disabled="stopping"
-              :aria-label="stopping ? '正在停止' : '停止'"
-              :title="stopping ? '正在停止' : '停止'"
+              :aria-label="stopping ? '正在停止' : '停止当前回合'"
+              :title="stopping ? '正在停止' : '停止当前回合'"
               @click="emit('stop')"
             >
               <LoaderCircle v-if="stopping" class="animate-spin" />
@@ -483,7 +503,8 @@ function keyboardResize(event: KeyboardEvent) {
               size="icon-sm"
               variant="default"
               :disabled="!canSubmit"
-              :aria-label="sending ? '发送中' : '发送'"
+              :aria-label="sending ? '发送中' : queueLocked ? '已有指令排队中' : '发送'"
+              :title="queueLocked ? '已有指令排队中，可直接在上方编辑或撤回' : undefined"
             >
               <LoaderCircle v-if="sending" class="animate-spin" />
               <ArrowUp v-else />

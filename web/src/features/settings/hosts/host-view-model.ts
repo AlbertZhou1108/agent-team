@@ -1,4 +1,4 @@
-import type { DesktopApplicationStatus, HostStatus } from '@/shared/api/raw-types';
+import type { DesktopApplicationStatus, HostModelCatalog, HostStatus } from '@/shared/api/raw-types';
 import {
   HOST_KINDS,
   HOST_LABELS,
@@ -10,6 +10,15 @@ export { HOST_KINDS, HOST_LABELS, hostDisplayLabel };
 export type { HostKind };
 export type HostAvailability = 'available' | 'needs-config' | 'unavailable';
 export type CapabilityState = 'available' | 'limited' | 'needs-config' | 'unavailable';
+export type RuntimeCapabilityState = 'supported' | 'limited' | 'unsupported' | 'unknown';
+
+export interface HostRuntimeCapability {
+  key: string;
+  label: string;
+  value: string;
+  state: RuntimeCapabilityState;
+  detail?: string;
+}
 
 const CLI_NAMES: Record<HostKind, string> = {
   codex: 'codex',
@@ -207,4 +216,104 @@ export function capabilityLabel(state: CapabilityState): string {
 
 export function capabilityVariant(state: CapabilityState): 'success' | 'warning' {
   return state === 'available' ? 'success' : 'warning';
+}
+
+export function runtimeCapabilityVariant(
+  state: RuntimeCapabilityState,
+): 'success' | 'warning' | 'secondary' | 'outline' {
+  if (state === 'supported') return 'success';
+  if (state === 'limited') return 'warning';
+  if (state === 'unsupported') return 'secondary';
+  return 'outline';
+}
+
+const DEFAULT_APPROVAL_SUPPORT: Record<HostKind, { supported: boolean; detail: string }> = {
+  codex: {
+    supported: true,
+    detail: '支持 App-Server JSON-RPC on-request 拦截 Shell 与文件写入。',
+  },
+  claude: {
+    supported: true,
+    detail: '支持 MCP permission-prompt-tool 拦截高危工具执行。',
+  },
+  dsh: {
+    supported: false,
+    detail: '该宿主依赖静态执行策略，不支持运行时逐次工具审批。',
+  },
+  zcode: {
+    supported: false,
+    detail: '该宿主依赖静态执行策略，不支持运行时逐次工具审批。',
+  },
+};
+
+function formatContextWindow(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (tokens >= 1000) return `${Math.round(tokens / 1000)}K`;
+  return String(tokens);
+}
+
+/** 集中呈现单个宿主的客观运行能力事实，仅在「宿主详情页」展示。 */
+export function detailRuntimeCapabilities(
+  kind: HostKind,
+  cli?: HostStatus,
+  catalog?: HostModelCatalog,
+): HostRuntimeCapability[] {
+  const models = catalog?.models ?? [];
+  const modalitySets = models
+    .map((model) => model.inputModalities)
+    .filter((list): list is string[] => Array.isArray(list) && list.length > 0);
+  const supportsImage = modalitySets.some((list) => list.includes('image'));
+  const modalityCapability: HostRuntimeCapability = !modalitySets.length
+    ? { key: 'modalities', label: '多模态输入', value: '未同步', state: 'unknown', detail: '模型目录未返回输入模态声明。' }
+    : supportsImage
+      ? { key: 'modalities', label: '多模态输入', value: '支持图片', state: 'supported', detail: '支持文本与图片输入附件。' }
+      : { key: 'modalities', label: '多模态输入', value: '仅文本', state: 'unsupported', detail: '当前目录模型仅声明纯文本输入。' };
+
+  const maxContext = models.reduce<number | null>((max, model) => {
+    if (typeof model.contextWindow !== 'number' || model.contextWindow <= 0) return max;
+    return max === null ? model.contextWindow : Math.max(max, model.contextWindow);
+  }, null);
+  const contextCapability: HostRuntimeCapability = maxContext
+    ? { key: 'context', label: '上下文窗口上限', value: formatContextWindow(maxContext), state: 'supported', detail: `当前可用模型最高约 ${maxContext.toLocaleString('en-US')} tokens。` }
+    : { key: 'context', label: '上下文窗口上限', value: '未同步', state: 'unknown', detail: '模型目录未提供上下文长度字段。' };
+
+  const efforts = new Set<string>(catalog?.reasoningEfforts?.map((item) => item.id) ?? []);
+  for (const model of models) {
+    for (const effort of model.reasoningEfforts ?? []) efforts.add(effort.id);
+  }
+  const reasoningCapability: HostRuntimeCapability = efforts.size
+    ? { key: 'reasoning', label: '原生推理档位', value: `${efforts.size} 档可用`, state: 'supported', detail: `支持 ${[...efforts].join(' / ')}。` }
+    : { key: 'reasoning', label: '原生推理档位', value: '按模型默认', state: 'limited', detail: '由宿主默认推理配置决定，未额外暴露调节档位。' };
+
+  const browserCapability: HostRuntimeCapability = kind === 'codex'
+    ? { key: 'browser', label: '内置浏览器', value: '原生支持', state: 'supported', detail: '按成员/团队权限启用原生浏览器与 Computer Use。' }
+    : { key: 'browser', label: '内置浏览器', value: '依赖 MCP', state: 'limited', detail: '需宿主挂载可用浏览器 MCP 后才生效。' };
+
+  const worktreeCapability: HostRuntimeCapability = {
+    key: 'worktree',
+    label: 'Worktree 隔离支持',
+    value: '支持',
+    state: 'supported',
+    detail: '支持按成员创建受管独立 Git worktree 与检查点回滚。',
+  };
+
+  const fallbackApproval = DEFAULT_APPROVAL_SUPPORT[kind];
+  const approvalSupported = cli?.capabilities?.toolApprovalSupported ?? fallbackApproval.supported;
+  const approvalDetail = cli?.capabilities?.toolApprovalReason ?? fallbackApproval.detail;
+  const approvalCapability: HostRuntimeCapability = {
+    key: 'tool_approval',
+    label: '运行时高危工具审批',
+    value: approvalSupported ? '支持' : '不支持',
+    state: approvalSupported ? 'supported' : 'unsupported',
+    detail: approvalDetail,
+  };
+
+  return [
+    modalityCapability,
+    contextCapability,
+    reasoningCapability,
+    browserCapability,
+    worktreeCapability,
+    approvalCapability,
+  ];
 }

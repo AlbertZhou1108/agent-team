@@ -108,7 +108,7 @@ export function teamsRoutes(context) {
         { methods: ['POST'], archived: false, matches: url => /^\/api\/teams\/[^/]+\/members\/[^/]+\/policy$/.test(url.pathname), handle: async () => {
             if (!(request.headers['content-type'] ?? '').startsWith('application/json')) return fail(415, '需要 application/json');
             const body = await readJsonBody(request);
-            if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['policyCeiling', 'allowShell', 'allowBrowser'].includes(key))) return fail(400, '权限参数无效');
+            if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['policyCeiling', 'allowShell', 'allowBrowser', 'approvalMode'].includes(key))) return fail(400, '权限参数无效');
             const match = url.pathname.match(/^\/api\/teams\/([^/]+)\/members\/([^/]+)\/policy$/);
             try {
                 const member = await bus.applyMemberPolicy(decodeURIComponent(match[1]), decodeURIComponent(match[2]), body);
@@ -116,11 +116,21 @@ export function teamsRoutes(context) {
                 return { member: { ...member, capabilityCard } };
             } catch (error) { return failJson(400, error); }
         } },
+        { methods: ['POST', 'PATCH'], archived: false, matches: url => /^\/api\/teams\/[^/]+\/approval-mode$/.test(url.pathname), handle: async () => {
+            if (!(request.headers['content-type'] ?? '').startsWith('application/json')) return fail(415, '需要 application/json');
+            const body = await readJsonBody(request);
+            if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'approvalMode')) {
+                return fail(400, '审批开关参数无效');
+            }
+            const groupId = decodeURIComponent(url.pathname.split('/')[3]);
+            try { return bus.updateGroupApprovalMode(groupId, body.approvalMode); }
+            catch (error) { return failJson(400, error); }
+        } },
         { methods: ['POST'], archived: false, matches: url => url.pathname === '/api/groups', handle: async () => {
             if (!(request.headers['content-type'] ?? '').startsWith('application/json')) return fail(415, '需要 application/json');
             const body = await readJsonBody(request);
             if (!body || typeof body !== 'object' || Array.isArray(body) || !body.operationId) return fail(400, '需要建群请求编号');
-            if (Object.keys(body).some(key => !['operationId', 'name', 'workspace', 'lead', 'members', 'charter', 'policy', 'allowShell', 'workflowTemplate'].includes(key))) return fail(400, '未知建群参数');
+            if (Object.keys(body).some(key => !['operationId', 'name', 'workspace', 'lead', 'members', 'charter', 'policy', 'allowShell', 'approvalMode', 'workflowTemplate'].includes(key))) return fail(400, '未知建群参数');
             try { return bus.createGroup(body); }
             catch (error) { return failJson(400, error); }
         } },
@@ -129,6 +139,18 @@ export function teamsRoutes(context) {
             before: groupId => bus.store.group(groupId),
             snapshot: groupId => bus.teamStreaming(groupId),
             forward: (event, groupId) => event.stream?.groupId === groupId,
+            extraEvents: [
+                {
+                    busEvent: 'directive-update',
+                    type: 'directive-update',
+                    forward: (payload, groupId) => payload?.groupId === groupId,
+                },
+                {
+                    busEvent: 'pending-queue-update',
+                    type: 'pending-queue-update',
+                    forward: (payload, groupId) => payload?.groupId === groupId,
+                },
+            ],
         }),
         { methods: ['POST'], archived: false, matches: url => /^\/api\/teams\/[^/]+\/stop$/.test(url.pathname), handle: async () => {
             if (!(request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return fail(415, '需要 application/json');
@@ -156,12 +178,47 @@ export function teamsRoutes(context) {
                 if (isDirectiveMutation) {
                     if (!(request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json'))
                         return fail(415, '需要 application/json');
-                    value = bus.teamDirectives.submit(groupId, await readJsonBody(request));
+                    try { value = bus.teamDirectives.submit(groupId, await readJsonBody(request)); }
+                    catch (error) { return failJson(error?.status ?? 400, error); }
                 }
                 else
                     value = bus.teamDirectives.list(groupId);
                 return value;
             } },
+        { methods: ['GET', 'PATCH', 'DELETE'], archived: false, matches: url => /^\/api\/teams\/([^/]+)\/pending-directive$/.test(url.pathname), handle: async () => {
+            const groupId = decodeURIComponent(url.pathname.split('/')[3]);
+            try {
+                if (request.method === 'GET') return { pending: bus.teamDirectives.pending(groupId) };
+                if (request.method === 'PATCH') {
+                    if (!(request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return fail(415, '需要 application/json');
+                    return bus.teamDirectives.editPending(groupId, await readJsonBody(request));
+                }
+                const hasBody = (request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json');
+                const body = hasBody ? await readJsonBody(request) : {};
+                return bus.teamDirectives.withdrawPending(groupId, body);
+            } catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
+        { methods: ['POST', 'DELETE'], archived: false, matches: url => /^\/api\/teams\/([^/]+)\/pending-directive\/hold$/.test(url.pathname), handle: async () => {
+            const groupId = decodeURIComponent(url.pathname.split('/')[3]);
+            try {
+                if (request.method === 'POST') {
+                    const hasBody = (request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json');
+                    const body = hasBody ? await readJsonBody(request) : {};
+                    return bus.teamDirectives.holdPending(groupId, body);
+                }
+                const hasBody = (request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json');
+                const body = hasBody ? await readJsonBody(request) : {};
+                return bus.teamDirectives.releasePendingHold(groupId, body);
+            } catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
+        { methods: ['POST'], archived: false, matches: url => /^\/api\/teams\/([^/]+)\/pending-directive\/interrupt$/.test(url.pathname), handle: async () => {
+            const groupId = decodeURIComponent(url.pathname.split('/')[3]);
+            try {
+                const hasBody = (request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json');
+                const body = hasBody ? await readJsonBody(request) : {};
+                return await bus.teamDirectives.interruptPending(groupId, body);
+            } catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
         { methods: ["POST"], archived: true, matches: url => (/^\/api\/teams\/[^/]+\/(?:archive|restore)$/.test(url.pathname)), handle: async () => {
                 let value;
                 if (!(request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json'))
@@ -177,6 +234,16 @@ export function teamsRoutes(context) {
             const id = decodeURIComponent(url.pathname.match(/^\/api\/groups\/([^/]+)\/controllers$/)[1]);
             bus.store.group(id);
             return bus.store.controllerRelations(id);
+        } },
+        { methods: ['GET'], archived: false, matches: url => /^\/api\/teams\/[^/]+\/pending-queue$/.test(url.pathname), handle: async () => {
+            const groupId = decodeURIComponent(url.pathname.split('/')[3]);
+            return bus.pendingQueue({ groupId });
+        } },
+        { methods: ['POST'], archived: false, matches: url => /^\/api\/tool-approvals\/[^/]+\/resolve$/.test(url.pathname), handle: async () => {
+            if (!(request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return fail(415, '需要 application/json');
+            const approvalId = decodeURIComponent(url.pathname.split('/')[3]);
+            try { return bus.resolveToolApproval(approvalId, await readJsonBody(request)); }
+            catch (error) { return failJson(error?.status ?? 400, error); }
         } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/directory'), handle: async () => { let value; value = bus.queryDirectory(); return value; } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/group'), handle: async () => {
@@ -219,7 +286,7 @@ export function teamsRoutes(context) {
                     const params = [group];
                     // turn_id 让前端知道消息由哪个回合产出:一个回合可能产出多条
                     // 消息,行内执行轨迹据此只渲染一份,而不是每组各渲染一遍。
-                    let where = 'm.group_id=?';
+                    let where = 'm.group_id=? AND m.withdrawn IS NULL';
                     if (endpointId && !endpoint)
                         return fail(404, '不存在的团队会话');
                     if (endpoint?.peer) {
@@ -245,7 +312,7 @@ export function teamsRoutes(context) {
                         value = bus.store.all(`${MESSAGE_WITH_TURN} WHERE ${where} ORDER BY m.seq DESC LIMIT 50`, ...params).reverse();
                 }
                 else
-                    value = bus.store.all(`${MESSAGE_WITH_TURN} WHERE m.group_id=? AND m.seq>? ORDER BY m.seq LIMIT 200`, group, cursor(url));
+                    value = bus.store.all(`${MESSAGE_WITH_TURN} WHERE m.group_id=? AND m.withdrawn IS NULL AND m.seq>? ORDER BY m.seq LIMIT 200`, group, cursor(url));
                 return value;
             } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/message-trace'), handle: async () => {

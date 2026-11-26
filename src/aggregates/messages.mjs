@@ -143,7 +143,109 @@ export function insertOrigin(store, { messageId, turnId = null, eventSeq = null,
 /** 指令回执状态:accepted 表示宿主已接收输入,不表示工作成功。 */
 /** @param {StoreLike} store @param {string} messageId */
 export function deliveryStateForMessage(store, messageId) {
-  return store.get('SELECT o.accepted,o.error FROM attached a JOIN outbox o ON o.id=a.outbox_id WHERE a.message_id=?', messageId) ?? null;
+  return store.get('SELECT o.accepted,o.error,o.edit_hold_until FROM attached a JOIN outbox o ON o.id=a.outbox_id WHERE a.message_id=?', messageId) ?? null;
+}
+
+/** 按 id 读取 outbox 行。 */
+/** @param {StoreLike} store @param {string} outboxId */
+export function outboxById(store, outboxId) {
+  return store.get('SELECT * FROM outbox WHERE id=?', outboxId) ?? null;
+}
+
+/** 查询会话当前最老一条未接单的用户指令（未撤回）。 */
+/** @param {StoreLike} store @param {string} conversationId */
+export function pendingUserDirectiveForConversation(store, conversationId) {
+  const row = store.get(
+    `SELECT o.id AS outbox_id,o.conversation_id,o.payload,o.accepted,o.error,o.edit_hold_until,
+            m.id AS message_id,m.seq,m.group_id,m.sender,m.recipient,m.text,m.created,m.withdrawn
+     FROM outbox o
+     JOIN attached a ON a.outbox_id=o.id
+     JOIN messages m ON m.id=a.message_id
+     WHERE o.conversation_id=? AND o.accepted IS NULL AND o.error IS NULL
+       AND m.sender='user' AND m.withdrawn IS NULL
+     ORDER BY o.rowid ASC LIMIT 1`,
+    conversationId,
+  );
+  if (!row) return null;
+  return {
+    outbox: {
+      id: row.outbox_id,
+      conversation_id: row.conversation_id,
+      payload: row.payload,
+      accepted: row.accepted,
+      error: row.error,
+      edit_hold_until: row.edit_hold_until ?? null,
+    },
+    message: {
+      id: row.message_id,
+      seq: row.seq,
+      group_id: row.group_id,
+      sender: row.sender,
+      recipient: row.recipient,
+      text: row.text,
+      created: row.created,
+      withdrawn: row.withdrawn ?? null,
+    },
+  };
+}
+
+/** 为未接单 outbox 挂载、续期或清空 Edit Hold 暂挂锁。 */
+/** @param {StoreLike} store @param {string} outboxId @param {string|null} editHoldUntil */
+export function setOutboxEditHold(store, outboxId, editHoldUntil) {
+  return store.run('UPDATE outbox SET edit_hold_until=? WHERE id=? AND accepted IS NULL', editHoldUntil, outboxId);
+}
+
+/** 原子更新未接单团队用户指令的正文与 outbox payload，同时释放 Edit Hold。 */
+/** @param {StoreLike} store @param {{ outboxId: string, messageId: string, text: string }} input */
+export function updatePendingUserDirective(store, { outboxId, messageId, text }) {
+  return store.transaction(() => {
+    const box = store.get('SELECT * FROM outbox WHERE id=?', outboxId);
+    const msg = store.get('SELECT * FROM messages WHERE id=?', messageId);
+    if (!box || box.accepted !== null || !msg || msg.withdrawn !== null) return null;
+    const payload = JSON.parse(box.payload);
+    if (payload?.message?.id === messageId) {
+      payload.message.text = text;
+    }
+    if (Array.isArray(payload?.additionalMessages)) {
+      payload.additionalMessages = payload.additionalMessages.map(/** @param {any} item */ item => (item.id === messageId ? { ...item, text } : item));
+    }
+    store.run('UPDATE messages SET text=? WHERE id=?', text, messageId);
+    store.run('UPDATE outbox SET payload=?,edit_hold_until=NULL WHERE id=? AND accepted IS NULL', JSON.stringify(payload), outboxId);
+    return byId(store, messageId);
+  });
+}
+
+/** 原子撤回未接单团队用户指令：保留 messages 序号与行，置 withdrawn，移除出队列。 */
+/** @param {StoreLike} store @param {{ outboxId: string, messageId: string, withdrawn?: string }} input */
+export function withdrawPendingUserDirective(store, { outboxId, messageId, withdrawn = new Date().toISOString() }) {
+  return store.transaction(() => {
+    const box = store.get('SELECT * FROM outbox WHERE id=?', outboxId);
+    const msg = store.get('SELECT * FROM messages WHERE id=?', messageId);
+    if (!box || box.accepted !== null || !msg || msg.withdrawn !== null) return null;
+    store.run('UPDATE messages SET withdrawn=?,awaiting=0 WHERE id=?', withdrawn, messageId);
+    const payload = JSON.parse(box.payload);
+    const remainingAdditional = (payload.additionalMessages ?? []).filter(/** @param {any} item */ item => item.id !== messageId);
+    const hasNotes = Array.isArray(payload.notes) && payload.notes.length > 0;
+    if (payload.message?.id !== messageId) {
+      payload.additionalMessages = remainingAdditional;
+      store.run('DELETE FROM attached WHERE message_id=?', messageId);
+      store.run('UPDATE outbox SET payload=?,edit_hold_until=NULL WHERE id=?', JSON.stringify(payload), outboxId);
+    } else if (remainingAdditional.length > 0) {
+      const [nextMain, ...rest] = remainingAdditional;
+      payload.message = nextMain;
+      if (rest.length) payload.additionalMessages = rest;
+      else delete payload.additionalMessages;
+      store.run('DELETE FROM attached WHERE message_id=?', messageId);
+      store.run('UPDATE outbox SET payload=?,edit_hold_until=NULL WHERE id=?', JSON.stringify(payload), outboxId);
+    } else {
+      if (hasNotes) {
+        // 清空 attached 时让附带的 note/system 恢复未打包状态，供下一轮再附带。
+        store.run('DELETE FROM attached WHERE outbox_id=?', outboxId);
+      }
+      store.run('DELETE FROM outbox WHERE id=? AND accepted IS NULL', outboxId);
+    }
+    return byId(store, messageId);
+  });
 }
 
 /** 私聊互动答复的持久投递任务:答复正文先落 panel_messages,outbox 只持任务。 */
@@ -191,12 +293,12 @@ export function directiveMessageByOperation(store, { groupId, operationId }) {
   ) ?? null;
 }
 
-/** 团队最近 50 条指令编号 -> 触发消息。 */
+/** 团队最近 50 条指令编号 -> 触发消息（排除已撤回）。 */
 /** @param {StoreLike} store @param {string} groupId */
 export function directiveOperations(store, groupId) {
   return store.all(
     `SELECT d.client_key AS operation_id,m.id FROM operation_records d JOIN messages m ON m.id=d.ref
-     WHERE d.scope='team-directive' AND d.scope_id=? ORDER BY m.seq DESC LIMIT 50`,
+     WHERE d.scope='team-directive' AND d.scope_id=? AND m.withdrawn IS NULL ORDER BY m.seq DESC LIMIT 50`,
     groupId,
   );
 }

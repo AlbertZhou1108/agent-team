@@ -3,11 +3,14 @@ import { toolsFor } from './tools/registry.mjs';
 import { CONTEXT_SCHEMA_VERSION } from './information.mjs';
 import { legacyGroupDeliveryPrompt, legacyPanelDeliveryPrompt } from './prompts.mjs';
 import { assertWorktreeUsable } from './hosts/worktree.mjs';
+import { GRACEFUL_STOP_TIMEOUT_MS, decideOutboxConsumption, decideStopEscalation } from './core/dispatch-decisions.mjs';
+import { effectiveApprovalMode } from './core/approval-decisions.mjs';
 import * as messagesAgg from './aggregates/messages.mjs';
 import * as turnsAgg from './aggregates/turns.mjs';
 import * as conversationsAgg from './aggregates/conversations.mjs';
 import * as teamsAgg from './aggregates/teams.mjs';
 import * as externalAgg from './aggregates/external-control.mjs';
+import * as panelAgg from './aggregates/panel.mjs';
 
 // 消息调度:outbox 与待处理消息的投递循环、成员回合执行与会话重建。
 // 本模块不反向依赖 Bus;跨职责调用经 bus 引用。
@@ -18,6 +21,43 @@ export class MessageDispatch {
     // 异步复核 / 能力快照构造尚未进 running 前,阻止重复 pump() 对同一 outbox 行二次投递。
     this.inFlightEntries = new Set();
     this.startingConversations = new Map();
+    this.editHoldTimers = new Map();
+  }
+  clearEditHoldTimer(entryId) {
+    const existing = this.editHoldTimers.get(entryId);
+    if (!existing) return;
+    clearTimeout(existing.timer);
+    this.editHoldTimers.delete(entryId);
+  }
+  clearEditHoldTimers() {
+    for (const entry of this.editHoldTimers.values()) clearTimeout(entry.timer);
+    this.editHoldTimers.clear();
+  }
+  scheduleEditHoldWake(entryId, editHoldUntil) {
+    const existing = this.editHoldTimers.get(entryId);
+    if (existing?.until === editHoldUntil) return;
+    this.clearEditHoldTimer(entryId);
+    const targetMs = Date.parse(String(editHoldUntil ?? ''));
+    if (!Number.isFinite(targetMs)) return;
+    const delay = Math.max(25, targetMs - Date.now() + 25);
+    const timer = setTimeout(() => {
+      this.editHoldTimers.delete(entryId);
+      if (!this.bus.closing) this.pump();
+    }, delay);
+    timer.unref?.();
+    this.editHoldTimers.set(entryId, { timer, until: editHoldUntil });
+  }
+  resolveOutboxWithdrawn(conversation, entry) {
+    let payload;
+    try { payload = JSON.parse(entry.payload); } catch { return null; }
+    if (conversation.owner_kind === 'panel_agent' && conversation.context === 'private') {
+      if (payload?.kind !== 'panel-private' || !payload.panelMessageId) return null;
+      return panelAgg.messageById(this.bus.store, payload.panelMessageId)?.withdrawn ?? null;
+    }
+    if (payload?.message?.id) {
+      return messagesAgg.byId(this.bus.store, payload.message.id)?.withdrawn ?? null;
+    }
+    return null;
   }
   beginStarting(conversationId) {
     if (!conversationId) return;
@@ -35,7 +75,7 @@ export class MessageDispatch {
   notify(groupId, recipient, text) {
     if (this.bus.closing || !recipient || !this.bus.store.get('SELECT 1 FROM groups WHERE id=?', groupId)) return;
     const notice = messagesAgg.append(this.bus.store, groupId, 'system', recipient, 'system', text);
-    this.bus.emit('notice', notice);
+    this.bus.eventSink.emitNotice(notice);
   }
   /** 回合输入中的计划与预算:主控读自己的当前计划,普通成员只读自己的任务上限。 */
   roundTaskContext(groupId, ownerId) {
@@ -61,16 +101,32 @@ export class MessageDispatch {
     if (this.bus.closing) return;
     // 待定 workspace 切换优先结算:旧目录回合已停的团队在这里生效新目录并
     // 失效成员会话,之后的投递扫描自然按新目录开工;未结算前 canRun 继续拦截。
-    externalAgg.settlePendingWorkspaces(this.bus.store);
+    const settledGroups = externalAgg.settlePendingWorkspaces(this.bus.store);
+    for (const gid of settledGroups) {
+      this.bus.toolApprovals?.clearSessionAllowlistForGroup(gid);
+    }
     for (const entry of this.bus.store.pendingDeliveries()) {
       const conversation = conversationsAgg.byId(this.bus.store, entry.conversation_id);
-      // 群级守卫(归档/群待核实)只作用于有群归属的会话;私聊会话的忙碌与
-      // unknown 守卫在 deliverPanelPrivate 内做会话级判断。
-      if (!conversation
-        || (conversation.group_id && !this.bus.canRun(conversation.group_id))
-        || this.bus.running.has(conversation.id)
-        || this.isStarting(conversation.id)
-        || this.inFlightEntries.has(entry.id)) continue;
+      if (!conversation) continue;
+      const isPrivate = conversation.owner_kind === 'panel_agent' && conversation.context === 'private';
+      const canRun = isPrivate ? !this.bus.closing : (conversation.group_id ? this.bus.canRun(conversation.group_id) : true);
+      const hasUnknown = isPrivate ? turnsAgg.hasUnknown(this.bus.store, conversation.id) : false;
+      const withdrawn = this.resolveOutboxWithdrawn(conversation, entry);
+      const decision = decideOutboxConsumption({
+        accepted: entry.accepted,
+        withdrawn,
+        editHoldUntil: entry.edit_hold_until ?? null,
+        isRunning: this.bus.running.has(conversation.id),
+        isStarting: this.isStarting(conversation.id) || this.inFlightEntries.has(entry.id),
+        hasUnknown,
+        canRun,
+      });
+      if (decision.action === 'hold') {
+        this.scheduleEditHoldWake(entry.id, entry.edit_hold_until);
+        continue;
+      }
+      if (decision.action !== 'consume') continue;
+      this.clearEditHoldTimer(entry.id);
       if (entry.owner_kind === 'panel_agent') {
         if (conversation.context === 'private') this.trackDelivery(entry, () => this.bus.deliverPanelPrivate(entry));
         else this.trackDelivery(entry, () => this.bus.deliverPanel(entry));
@@ -115,7 +171,9 @@ export class MessageDispatch {
       try {
         messagesAgg.setDeliveryError(this.bus.store, entry, error.message);
         const conversation = conversationsAgg.byId(this.bus.store, entry.conversation_id);
-        this.emitDeliveryFailure(conversation?.group_id ?? null, entry.message_id ?? null, error.message);
+        let msgId = entry.message_id ?? null;
+        if (!msgId && entry.payload) { try { msgId = JSON.parse(entry.payload)?.message?.id ?? null; } catch { msgId = null; } }
+        this.emitDeliveryFailure(conversation?.group_id ?? null, msgId, error.message);
       } catch {
         // 存储已关闭(进程退出或测试收尾):静默。
       }
@@ -130,7 +188,9 @@ export class MessageDispatch {
       try {
         messagesAgg.setDeliveryError(this.bus.store, entry, error.message);
         const conversation = conversationsAgg.byId(this.bus.store, entry.conversation_id);
-        this.emitDeliveryFailure(conversation?.group_id ?? null, entry.message_id ?? null, error.message);
+        let msgId = entry.message_id ?? null;
+        if (!msgId && entry.payload) { try { msgId = JSON.parse(entry.payload)?.message?.id ?? null; } catch { msgId = null; } }
+        this.emitDeliveryFailure(conversation?.group_id ?? null, msgId, error.message);
       } catch {
         // 存储已关闭(进程退出或测试收尾):静默,避免二次未处理拒绝。
       }
@@ -220,6 +280,16 @@ export class MessageDispatch {
       return this.bus.capabilities.teamCapabilities(currentGroup).then(buildInput);
     }, () => {
       messagesAgg.markDeliveryAccepted(this.bus.store, entry);
+      if (payload.message?.sender === 'user') {
+        this.bus.eventSink.emitDirectiveUpdate({
+          scope: 'team',
+          groupId: endpoint.group_id,
+          conversationId: endpoint.id,
+          messageId: payload.message.id,
+          action: 'accepted',
+          directive: this.bus.teamDirectives.pending(endpoint.group_id),
+        });
+      }
     }, [payload.message, ...(payload.additionalMessages ?? []), ...(payload.notes ?? [])]).catch(error => {
       this.failDelivery(endpoint, payload, entry, error);
     }).catch(() => {});
@@ -237,8 +307,7 @@ export class MessageDispatch {
     this.emitDeliveryFailure(endpoint.group_id, input.message.id, error.message, messagesAgg.deliveryAccepted(this.bus.store, entry));
   }
   emitDeliveryFailure(groupId, messageId, reason, accepted = null) {
-    if (this.bus.closing) return;
-    this.bus.emit('delivery-failure', { groupId, messageId, reason, accepted });
+    this.bus.eventSink.emitDeliveryFailure({ groupId, messageId, reason, accepted });
   }
   // Panel 主控协作会话投递:与成员投递同构(turnInput 构造、legacy 回落、accepted/error 写点)。
   async deliverPanel(entry) {
@@ -287,23 +356,34 @@ export class MessageDispatch {
       prompt,
       activeTeamId: session.group_id,
       inputs: [input.message, ...(input.additionalMessages ?? []), ...input.notes],
-      onAccepted: () => messagesAgg.markDeliveryAccepted(this.bus.store, entry),
+      onAccepted: () => {
+        messagesAgg.markDeliveryAccepted(this.bus.store, entry);
+        if (input.message?.sender === 'user') {
+          this.bus.eventSink.emitDirectiveUpdate({
+            scope: 'team',
+            groupId: session.group_id,
+            conversationId: session.id,
+            messageId: input.message.id,
+            action: 'accepted',
+            directive: this.bus.teamDirectives.pending(session.group_id),
+          });
+        }
+      },
     }).catch(error => {
       this.failPanelDelivery(session, input, entry, error);
     });
   }
   failPanelDelivery(session, input, entry, error) {
     messagesAgg.setDeliveryError(this.bus.store, entry, error.message);
-    if (this.bus.closing) return;
     // 与成员投递失败同口径:状态看回执标签,事件只给命令行,不写进消息流。
-    this.bus.emit('delivery-failure', {
+    this.bus.eventSink.emitDeliveryFailure({
       groupId: session.group_id,
       messageId: input.message.id,
       reason: error.message,
       accepted: messagesAgg.deliveryAccepted(this.bus.store, entry),
     });
   }
-  // Panel 私聊互动答复投递:答复消息已先行落库,这里只负责发起回合。
+  // Panel 私聊待投递/纠偏/互动答复投递:消息已先行落库,这里负责准备附件并发起回合。
   deliverPanelPrivate(entry) {
     const session = conversationsAgg.byId(this.bus.store, entry.conversation_id);
     if (!session || session.owner_kind !== 'panel_agent' || session.context !== 'private') return;
@@ -317,17 +397,32 @@ export class MessageDispatch {
     if (turnsAgg.hasUnknown(this.bus.store, session.id)) return;
     const payload = JSON.parse(entry.payload);
     const row = this.bus.store.get('SELECT * FROM panel_messages WHERE id=? AND panel_agent_id=?', payload.panelMessageId, panelAgent.id);
-    if (!row) {
-      messagesAgg.setDeliveryError(this.bus.store, entry, '答复消息已被删除');
+    if (!row || row.withdrawn) {
+      if (!row) messagesAgg.setDeliveryError(this.bus.store, entry, '答复消息已被删除');
       return;
     }
-    this.bus.runPanelTurn({
+    const attachmentIds = Array.isArray(payload.attachmentIds) && payload.attachmentIds.length
+      ? payload.attachmentIds
+      : this.bus.store.panelAttachments(row.id).map(item => item.id);
+    const attachments = attachmentIds.length ? this.bus.attachmentPrepare(panelAgent.id, attachmentIds) : [];
+    return this.bus.runPanelTurn({
       session,
       panelAgent,
       sourceUserMessageId: row.id,
       prompt: row.text,
       activeTeamId: null,
-      onAccepted: () => messagesAgg.markDeliveryAccepted(this.bus.store, entry),
+      attachments,
+      onAccepted: () => {
+        messagesAgg.markDeliveryAccepted(this.bus.store, entry);
+        this.bus.eventSink.emitDirectiveUpdate({
+          scope: 'panel-private',
+          groupId: null,
+          conversationId: session.id,
+          messageId: row.id,
+          action: 'accepted',
+          directive: this.bus.panelPendingDirective(),
+        });
+      },
     }).catch(error => {
       this.failPanelPrivateDelivery(session, entry, error);
     });
@@ -358,6 +453,11 @@ export class MessageDispatch {
       ? false
       : (shellCapable && executionPolicy.allowShell === true);
     const allowBrowser = effectiveMode === 'communication' ? false : executionPolicy.allowBrowser === true;
+    const effectiveApproval = effectiveApprovalMode({
+      groupMode: group.approval_mode ?? 'auto',
+      memberMode: member.approval_mode ?? null,
+      approvalSupported: host.approvalSupported === true,
+    });
     // 执行能力随策略进入回合上下文：宿主执行、附件边界与失败归因共用同一份裁剪结果。
     const policy = {
       ...requestedPolicy,
@@ -370,6 +470,7 @@ export class MessageDispatch {
       browserReason: effectiveMode === 'communication'
         ? 'communication 策略下浏览器/Computer Use 工具一律禁用'
         : executionPolicy.browserReason ?? null,
+      approvalMode: effectiveMode === 'communication' ? 'auto' : effectiveApproval.effective,
     };
     this.bus.requirePolicy(member, policy);
     const sessionKey = typeof host.sessionKey === 'function' ? host.sessionKey({ policy, endpoint, member }) : 'default';
@@ -530,11 +631,55 @@ export class MessageDispatch {
     if (controller.kind === 'panel_agent') return this.bus.teamDirectives.submit(groupId, { text, controllerId: controller.id, operationId: randomUUID() });
     return this.bus.runEndpoint(conversationsAgg.forMember(this.bus.store, controller.id, 'private'), text);
   }
-  async stopWhere(predicate) {
+  async stopWhere(predicate, { graceMs } = {}) {
     const active = [...this.bus.running.values()].filter(({ endpoint }) => predicate(endpoint));
-    for (const { abort } of active) abort.abort();
-    await Promise.allSettled(active.map(item => item.done));
+    if (!active.length) return 0;
+    for (const item of active) {
+      this.bus.toolApprovals.cancelForTurn(item.turnId, '回合已停止或被打断');
+      item.abort.abort();
+    }
+    const effectiveGraceMs = graceMs ?? this.bus.gracefulStopTimeoutMs ?? GRACEFUL_STOP_TIMEOUT_MS;
+    const pending = new Set(active);
+    for (const item of active) {
+      Promise.resolve(item.done).catch(() => {}).finally(() => pending.delete(item));
+    }
+    const startedAt = Date.now();
+    let timedOut = false;
+    let graceTimer = null;
+    try {
+      await Promise.race([
+        Promise.allSettled(active.map(item => item.done)),
+        new Promise(resolve => {
+          graceTimer = setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, effectiveGraceMs);
+          graceTimer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (graceTimer) clearTimeout(graceTimer);
+    }
+    if (pending.size > 0) {
+      const elapsedMs = timedOut ? Math.max(effectiveGraceMs, Date.now() - startedAt) : Date.now() - startedAt;
+      const toForce = [...pending];
+      await Promise.allSettled(toForce.map(async item => {
+        const decision = decideStopEscalation({ elapsedMs, graceMs: effectiveGraceMs, exited: false });
+        if (decision.action === 'force_kill' && typeof item.host?.forceStop === 'function') {
+          await item.host.forceStop({
+            turnId: item.turnId,
+            conversationId: item.endpoint.id,
+            endpoint: item.endpoint,
+          });
+        }
+      }));
+      await Promise.allSettled(toForce.map(item => item.done));
+    }
     return active.length;
+  }
+  async interruptConversationAndPump(conversationId) {
+    await this.stopWhere(endpoint => endpoint.id === conversationId);
+    if (!this.bus.closing) this.pump();
   }
   retry(groupId) { this.bus.collaboration.requireCommunication(groupId); messagesAgg.resetDeliveryErrorsForGroup(this.bus.store, groupId); this.bus.pump(); return { retryRequested: true }; }
   resetSession(endpointId, reason, sessionKey = null) {
@@ -549,6 +694,7 @@ export class MessageDispatch {
     // v7 起绑定/策略/格式同表;resetSession 本就三者同步删除,整行删除语义一致。
     const remainingSession = conversationsAgg.resetBindings(this.bus.store, e.id, sessionKey);
     conversationsAgg.setSession(this.bus.store, e.id, remainingSession);
+    this.bus.toolApprovals.clearSessionAllowlist(e.id);
     return { endpointId: e.id, previousSession: e.session, sessionKey, historyRetained: true };
   }
 }

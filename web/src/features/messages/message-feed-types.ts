@@ -1,5 +1,5 @@
 import type { MessageView } from '@/shared/models/view-types';
-import type { Interaction, TeamDirectiveReceipt } from '@/shared/api/raw-types';
+import type { Interaction, PendingDirective, TeamDirectiveReceipt } from '@/shared/api/raw-types';
 import type { StreamView } from './adapters';
 
 export interface MessageFeedProps {
@@ -12,6 +12,11 @@ export interface MessageFeedProps {
   streamSource?: () => StreamView[];
   directives?: TeamDirectiveReceipt[];
   interactions?: Interaction[];
+  /** 当前会话唯一待投递用户指令（用于气泡左侧排队态、下方纯图标操作与就地编辑）。 */
+  pendingDirective?: PendingDirective | null;
+  editingMessageId?: string | null;
+  editDraft?: string;
+  directiveBusy?: boolean;
   title?: string;
   selectedPair: string;
   hosts?: Record<string, string>;

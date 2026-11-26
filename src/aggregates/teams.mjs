@@ -25,11 +25,15 @@ export function groupExists(store, groupId) {
 }
 
 /** 建群行:lead 先写 NULL,成员落库后再回填(避免循环外键顺序问题)。 */
-export function insertGroup(store, { id, name, workspace, created, charter, policy, allowShell, workflowTemplate = null }) {
+export function insertGroup(store, { id, name, workspace, created, charter, policy, allowShell, workflowTemplate = null, approvalMode = 'auto' }) {
   return store.run(
-    'INSERT INTO groups(id,name,workspace,lead,created,charter,policy,allow_shell,workflow_template) VALUES(?,?,?,?,?,?,?,?,?)',
-    id, name, workspace, null, created, charter, policy, allowShell, workflowTemplate ?? null,
+    'INSERT INTO groups(id,name,workspace,lead,created,charter,policy,allow_shell,workflow_template,approval_mode) VALUES(?,?,?,?,?,?,?,?,?,?)',
+    id, name, workspace, null, created, charter, policy, allowShell, workflowTemplate ?? null, approvalMode ?? 'auto',
   );
+}
+
+export function updateGroupApprovalMode(store, groupId, approvalMode) {
+  return store.run('UPDATE groups SET approval_mode=? WHERE id=?', approvalMode, groupId);
 }
 
 export function setGroupLead(store, groupId, memberId) {
@@ -73,13 +77,13 @@ export function activeMemberById(store, memberId) {
 /** 成员落库:模型选择、策略字段与工作区隔离字段均可缺省(继承群策略/宿主默认/共享主工作区)。 */
 export function insertMember(store, {
   id, groupId, name, host, role, selection = null, policyCeiling = null, allowShell = null, allowBrowser = false,
-  workspaceMode = 'inherit', worktreePath = null, worktreeBranch = null,
+  workspaceMode = 'inherit', worktreePath = null, worktreeBranch = null, approvalMode = null,
 }) {
   return store.run(
     `INSERT INTO members(
       id,group_id,name,host,role,model_provider,model,reasoning_effort,
-      policy_ceiling,allow_shell,allow_browser,workspace_mode,worktree_path,worktree_branch
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      policy_ceiling,allow_shell,allow_browser,workspace_mode,worktree_path,worktree_branch,approval_mode
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, groupId, name, host, role,
     selection?.model_provider ?? null, selection?.model ?? null, selection?.reasoning_effort ?? null,
     policyCeiling ?? null,
@@ -88,6 +92,7 @@ export function insertMember(store, {
     workspaceMode ?? 'inherit',
     worktreePath ?? null,
     worktreeBranch ?? null,
+    approvalMode ?? null,
   );
 }
 
@@ -255,12 +260,22 @@ export function recordGroupCreate(store, { operationId, payload, groupId, create
 }
 
 /** 成员级策略写点:NULL 表示继承群策略;布尔开关按 INTEGER 0/1 落库。越级校验由调用方负责。 */
-export function updateMemberPolicy(store, { memberId, policyCeiling = null, allowShell = null, allowBrowser = false }) {
+export function updateMemberPolicy(store, { memberId, policyCeiling = null, allowShell = null, allowBrowser = false, approvalMode }) {
+  if (approvalMode === undefined) {
+    return store.run(
+      'UPDATE members SET policy_ceiling=?,allow_shell=?,allow_browser=? WHERE id=?',
+      policyCeiling ?? null,
+      allowShell === null || allowShell === undefined ? null : (allowShell ? 1 : 0),
+      allowBrowser ? 1 : 0,
+      memberId,
+    );
+  }
   return store.run(
-    'UPDATE members SET policy_ceiling=?,allow_shell=?,allow_browser=? WHERE id=?',
+    'UPDATE members SET policy_ceiling=?,allow_shell=?,allow_browser=?,approval_mode=? WHERE id=?',
     policyCeiling ?? null,
     allowShell === null || allowShell === undefined ? null : (allowShell ? 1 : 0),
     allowBrowser ? 1 : 0,
+    approvalMode ?? null,
     memberId,
   );
 }

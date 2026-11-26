@@ -49,7 +49,7 @@ interface CapabilityBadge {
   variant: 'secondary' | 'outline' | 'success' | 'warning';
 }
 
-/** 能力徽标只展示关键差异事实；缺失时明确标注未同步，不按模型名推断。 */
+/** 执行边界与审批状态徽标：移除多模态/上下文窗口等宿主能力噪音，仅保留策略与关键执行约束。 */
 function capabilityBadges(member: Member): CapabilityBadge[] {
   const badges: CapabilityBadge[] = [];
   const card = member.capabilityCard;
@@ -61,19 +61,16 @@ function capabilityBadges(member: Member): CapabilityBadge[] {
       variant: mode === 'workspace-write' ? 'secondary' : 'outline',
     });
   }
-  const image = card?.effectiveCapabilities['modal.image'];
-  if (image === true) badges.push({ key: 'image', label: '多模态', variant: 'success' });
-  else if (image === false) badges.push({ key: 'image', label: '仅文本', variant: 'outline' });
-  else if (image === 'unknown') badges.push({ key: 'image', label: '模态未知', variant: 'warning' });
-  else badges.push({ key: 'image', label: '能力未同步', variant: 'outline' });
-
-  const browser = card?.effectiveCapabilities['tool.browser'];
-  if (browser === true) badges.push({ key: 'browser', label: '浏览器可用', variant: 'success' });
-  else if (browser === false) badges.push({ key: 'browser', label: '浏览器禁用', variant: 'outline' });
 
   // 只有确实可执行命令才占一个徽标；false 属于常态，不再加噪音。
   if (card?.effectiveCapabilities['exec.shell'] === true) {
     badges.push({ key: 'shell', label: '可执行命令', variant: 'secondary' });
+  }
+  const approval = card?.approval;
+  if (approval?.supported === false) {
+    badges.push({ key: 'approval-unsupported', label: '不支持逐次审批', variant: 'outline' });
+  } else if (approval?.mode === 'ask' || (!approval && member.approval_mode === 'ask')) {
+    badges.push({ key: 'approval', label: '高危需审批', variant: 'warning' });
   }
   if (member.workspace_mode === 'worktree') {
     const branchTail = member.worktree_branch?.split('/').at(-1) ?? 'worktree';
@@ -176,7 +173,7 @@ function modelSummary(member: Member): string {
           </Badge>
         </div>
 
-        <div class="flex min-w-0 flex-wrap items-center gap-1.5" :data-testid="`member-card-meta-${member.id}`">
+        <div class="flex min-w-0 items-center gap-1.5" :data-testid="`member-card-meta-${member.id}`">
           <Badge variant="secondary" size="xs" class="shrink-0">
             {{ hostDisplayLabel(member.host) }}
           </Badge>
@@ -188,11 +185,10 @@ function modelSummary(member: Member): string {
           >
             主 Agent
           </Badge>
+          <p class="min-w-0 flex-1 truncate text-xs text-muted-foreground" :title="modelSummary(member)">
+            {{ modelSummary(member) }}
+          </p>
         </div>
-
-        <p class="truncate text-xs text-muted-foreground" :title="modelSummary(member)">
-          {{ modelSummary(member) }}
-        </p>
 
         <div
           class="flex min-w-0 flex-wrap items-center gap-1.5"

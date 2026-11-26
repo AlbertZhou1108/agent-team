@@ -171,6 +171,7 @@ export function migrateSchema(store, fromVersion) {
     if (fromVersion < 26) migrateV26(store);
     if (fromVersion < 27) migrateV27(store);
     if (fromVersion < 28) migrateV28(store);
+    if (fromVersion < 29) migrateV29(store);
 }
 
   // v19: 能力声明即有效——删除从未真正写入探测结果的 probed_capabilities。
@@ -406,6 +407,32 @@ export function migrateV28(store) {
       store.db.exec(`CREATE TABLE IF NOT EXISTS worktree_checkpoints(id TEXT PRIMARY KEY,group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,kind TEXT NOT NULL CHECK(kind IN ('pre_turn','post_turn','pre_rollback')),ref_name TEXT NOT NULL,commit_sha TEXT NOT NULL,tree_sha TEXT NOT NULL,base_head_sha TEXT NOT NULL,summary TEXT NOT NULL DEFAULT '',changed_files_count INTEGER NOT NULL DEFAULT 0,created TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS worktree_checkpoints_member ON worktree_checkpoints(group_id,member_id,created DESC);
         CREATE TABLE IF NOT EXISTS worktree_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),checkpoint_limit INTEGER NOT NULL DEFAULT 30,updated TEXT NOT NULL);`);
+    });
+  }
+
+  // v29:第二期底座与运行态扩展 —— 全局默认发送模式表、outbox 编辑暂挂锁、
+  // messages/panel_messages 撤回标记、groups/members/panel_agents 审批开关，以及实时工具审批表。
+
+export function migrateV29(store) {
+    const ensureColumn = (table, name, definition) => {
+      const columns = store.all(`PRAGMA table_info(${table})`);
+      if (!columns.length) return;
+      if (!columns.some(column => column.name === name)) {
+        store.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+      }
+    };
+    store.transaction(() => {
+      store.db.exec(`CREATE TABLE IF NOT EXISTS dispatch_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),default_send_mode TEXT NOT NULL DEFAULT 'queue' CHECK(default_send_mode IN ('queue','interrupt')),updated TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS tool_approvals(id TEXT PRIMARY KEY,group_id TEXT REFERENCES groups(id) ON DELETE CASCADE,member_id TEXT REFERENCES members(id) ON DELETE CASCADE,panel_agent_id TEXT REFERENCES panel_agents(id) ON DELETE CASCADE,conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,call_id TEXT NOT NULL,host TEXT NOT NULL,tool_kind TEXT NOT NULL CHECK(tool_kind IN ('shell','file_write')),tool_name TEXT NOT NULL,summary TEXT NOT NULL,detail TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','approved_once','approved_session','denied','cancelled')),reason TEXT DEFAULT NULL,receipt_text TEXT DEFAULT NULL,created TEXT NOT NULL,resolved TEXT DEFAULT NULL);
+        CREATE INDEX IF NOT EXISTS tool_approvals_conversation ON tool_approvals(conversation_id,state,created);
+        CREATE INDEX IF NOT EXISTS tool_approvals_group ON tool_approvals(group_id,state,created);
+        CREATE INDEX IF NOT EXISTS tool_approvals_turn ON tool_approvals(turn_id);`);
+      ensureColumn('outbox', 'edit_hold_until', 'TEXT DEFAULT NULL');
+      ensureColumn('messages', 'withdrawn', 'TEXT DEFAULT NULL');
+      ensureColumn('panel_messages', 'withdrawn', 'TEXT DEFAULT NULL');
+      ensureColumn('groups', 'approval_mode', "TEXT NOT NULL DEFAULT 'auto' CHECK(approval_mode IN ('auto','ask'))");
+      ensureColumn('members', 'approval_mode', "TEXT DEFAULT NULL CHECK(approval_mode IN ('auto','ask'))");
+      ensureColumn('panel_agents', 'approval_mode', "TEXT NOT NULL DEFAULT 'auto' CHECK(approval_mode IN ('auto','ask'))");
     });
   }
 

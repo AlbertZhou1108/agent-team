@@ -18,8 +18,8 @@ export class ArchiveSnapshots {
       members: s.all('SELECT id,name,host,role,profile,removed FROM members WHERE group_id=? ORDER BY rowid', group.id),
       panelAgent: panelAgent ? { id: panelAgent.id, name: panelAgent.name } : null,
       tasks: s.all('SELECT owner_id,tasks,updated FROM agent_tasks WHERE group_id=?', group.id).map(row => ({ ...row, tasks: JSON.parse(row.tasks) })),
-      messages: s.all('SELECT seq,id,sender,recipient,kind,text,reply_to,expects_reply,created FROM messages WHERE group_id=? ORDER BY seq', group.id),
-      panelMessages: s.all("SELECT id,role,text,created FROM panel_messages WHERE context='coordination' AND active_team_id=? ORDER BY seq", group.id),
+      messages: s.all('SELECT seq,id,sender,recipient,kind,text,reply_to,expects_reply,created FROM messages WHERE group_id=? AND withdrawn IS NULL ORDER BY seq', group.id),
+      panelMessages: s.all("SELECT id,role,text,created FROM panel_messages WHERE context='coordination' AND withdrawn IS NULL AND active_team_id=? ORDER BY seq", group.id),
       interactions: s.all('SELECT id,member_id,panel_agent_id,message_id,kind,payload,state,answer,created FROM interactions WHERE group_id=? ORDER BY created', group.id).map(interactionView),
     };
     s.run('INSERT INTO archive_snapshots(group_id,id,created,facts) VALUES(?,?,?,?)', group.id, randomUUID(), new Date().toISOString(), JSON.stringify(facts));

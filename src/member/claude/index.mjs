@@ -10,7 +10,7 @@ import { probeBrowserMcpServers, normalizeBrowserProbeResult, BROWSER_MCP_UNAVAI
 import { modelCatalog } from '../../hosts/catalog.mjs';
 import { telemetryObservation } from '../../observation.mjs';
 import { capability, capabilities, executionConditions, tokenConditions } from '../../capability-contract.mjs';
-import { memberExecutionCapabilities, browserToolCapability } from '../../hosts/execution.mjs';
+import { memberExecutionCapabilities, browserToolCapability, approvalToolCapability } from '../../hosts/execution.mjs';
 
 const efforts = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
@@ -119,8 +119,11 @@ export function createClaudeHost({
           supported: browser.servers.length > 0,
           reason: browser.servers.length ? null : browser.reason ?? BROWSER_MCP_UNAVAILABLE_REASON,
         }),
+        ...approvalToolCapability({ supported: true }),
       };
     },
+    approvalSupported: true,
+    approvalReason: null,
     supportsPanelAccess({ access }) {
       return ['read-only', 'workspace-write', 'full-access'].includes(access)
         ? { supported: true }
@@ -139,7 +142,11 @@ export function createClaudeHost({
       const settings = { disableAllHooks: true };
       if (sandbox) settings.sandbox = sandbox;
       if (selectedEffort) settings.env = { CLAUDE_CODE_EFFORT_LEVEL: selectedEffort };
-      const args = ['-p', '--setting-sources', 'user', '--settings', JSON.stringify(settings), '--strict-mcp-config', '--mcp-config', files.claude, '--tools', builtins.join(','), '--allowedTools', allowed.join(','), '--permission-mode', 'dontAsk', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--append-system-prompt', instructions];
+      const askApproval = policy.mode !== 'communication' && policy.approvalMode === 'ask';
+      const permissionFlags = askApproval
+        ? ['--permission-mode', 'default', '--permission-prompt-tool', 'mcp__agent_team__approval_request']
+        : ['--permission-mode', 'dontAsk'];
+      const args = ['-p', '--setting-sources', 'user', '--settings', JSON.stringify(settings), '--strict-mcp-config', '--mcp-config', files.claude, '--tools', builtins.join(','), '--allowedTools', allowed.join(','), ...permissionFlags, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--append-system-prompt', instructions];
       if (endpoint.session) args.push('--resume', endpoint.session);
       if (selectedModel) args.push('--model', selectedModel);
       if (selectedEffort) args.push('--effort', selectedEffort);
@@ -151,7 +158,7 @@ export function createClaudeHost({
       args.push('--', attachmentManifestText
         ? `${prompt}\n\n[附件文件清单 - 请用 Read 工具读取以下文件]\n${attachmentManifestText}`
         : prompt);
-      context.onPolicy?.(policyObservation('claude', policy, { builtins, allowed, mode: 'dontAsk', sandbox: settings.sandbox ?? null, panelAccess: context.policy?.access ?? null }));
+      context.onPolicy?.(policyObservation('claude', policy, { builtins, allowed, mode: askApproval ? 'default' : 'dontAsk', ...(askApproval ? { permissionPromptTool: 'mcp__agent_team__approval_request' } : {}), sandbox: settings.sandbox ?? null, panelAccess: context.policy?.access ?? null }));
       let result, sessionId = endpoint.session;
       let assistantModel = null;
       let selectionModel = selectedModel ?? null;

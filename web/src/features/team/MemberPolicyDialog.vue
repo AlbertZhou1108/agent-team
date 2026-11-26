@@ -54,10 +54,15 @@ function ceilingLabel(value: string | null | undefined): string {
   return isPolicyMode(value) ? CEILING_LABELS[value] : '未知';
 }
 
-const form = ref({ policyCeiling: INHERIT, allowShell: false, allowBrowser: false });
-const initial = ref({ ceiling: null as string | null, allowShell: false, allowBrowser: false });
+const form = ref({ policyCeiling: INHERIT, allowShell: false, allowBrowser: false, approvalAsk: false });
+const initial = ref({ ceiling: null as string | null, allowShell: false, allowBrowser: false, approvalAsk: false });
 const busy = ref(false);
 const saveError = ref('');
+
+const approvalSupported = computed(() => props.member?.capabilityCard?.approval?.supported !== false);
+const approvalUnsupportedReason = computed(
+  () => props.member?.capabilityCard?.approval?.reason || '该宿主依赖静态执行策略，不支持运行时逐次工具审批',
+);
 
 const groupCeiling = computed<PolicyMode | null>(() => (isPolicyMode(props.groupPolicy) ? props.groupPolicy : null));
 
@@ -119,15 +124,20 @@ function resetForm() {
   const initialAllowShell = member.allow_shell === null || member.allow_shell === undefined
     ? (props.groupAllowShell !== false && effectiveCeilingValue === 'workspace-write')
     : member.allow_shell === 1;
+  const initialApprovalAsk = member.capabilityCard?.approval
+    ? member.capabilityCard.approval.mode === 'ask'
+    : member.approval_mode === 'ask';
   form.value = {
     policyCeiling: inRange ? requested : INHERIT,
     allowShell: initialAllowShell,
     allowBrowser: member.allow_browser === 1,
+    approvalAsk: initialApprovalAsk,
   };
   initial.value = {
     ceiling: member.policy_ceiling ?? null,
     allowShell: initialAllowShell,
     allowBrowser: member.allow_browser === 1,
+    approvalAsk: initialApprovalAsk,
   };
   saveError.value = '';
 }
@@ -152,6 +162,9 @@ function setShell(value: unknown) {
 function setBrowser(value: unknown) {
   if (!browserDisabled.value) form.value.allowBrowser = Boolean(value);
 }
+function setApproval(value: unknown) {
+  if (approvalSupported.value && !busy.value) form.value.approvalAsk = Boolean(value);
+}
 
 const nextBody = computed<MemberPolicyUpdate>(() => {
   const body: MemberPolicyUpdate = {};
@@ -165,6 +178,9 @@ const nextBody = computed<MemberPolicyUpdate>(() => {
     if (form.value.allowBrowser !== initial.value.allowBrowser) body.allowBrowser = form.value.allowBrowser;
   } else if (initial.value.allowBrowser) {
     body.allowBrowser = false;
+  }
+  if (approvalSupported.value && form.value.approvalAsk !== initial.value.approvalAsk) {
+    body.approvalMode = form.value.approvalAsk ? 'ask' : 'auto';
   }
   return body;
 });
@@ -254,6 +270,21 @@ async function submit() {
               :disabled="browserDisabled"
               aria-label="允许浏览器与 Computer Use"
               @update:model-value="setBrowser"
+            />
+          </div>
+        </Field>
+
+        <Field>
+          <div class="flex items-center justify-between gap-3">
+            <FieldLabel :for="`member-policy-approval-${member.id}`">高危操作需审批</FieldLabel>
+            <Switch
+              :id="`member-policy-approval-${member.id}`"
+              data-testid="member-policy-approval"
+              :model-value="approvalSupported ? form.approvalAsk : false"
+              :disabled="busy || !approvalSupported"
+              :title="!approvalSupported ? approvalUnsupportedReason : undefined"
+              :aria-label="approvalSupported ? '高危操作需审批' : `高危操作需审批（${approvalUnsupportedReason}）`"
+              @update:model-value="setApproval"
             />
           </div>
         </Field>

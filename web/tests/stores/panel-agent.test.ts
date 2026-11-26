@@ -108,6 +108,15 @@ describe('Panel attachment drafts and idempotent sending', () => {
     expect(secondCall.clientMessageId).toBe(firstCall.clientMessageId);
     expect(secondCall.attachmentIds).toEqual(firstCall.attachmentIds);
     expect(store.attachments).toHaveLength(0);
+
+    // 失败后若用户改写内容发送新消息，不得复用失败消息的 clientMessageId。
+    apiMocks.panelMessage.mockReset();
+    apiMocks.panelMessage.mockRejectedValueOnce(new Error('超时'));
+    apiMocks.panelMessage.mockResolvedValueOnce({ reply: null, result: 'done' });
+    await expect(store.sendMessage('原始问题', null)).rejects.toThrow('超时');
+    const failedId = apiMocks.panelMessage.mock.calls[0][2].clientMessageId;
+    await store.sendMessage('改写后的新问题', null);
+    expect(apiMocks.panelMessage.mock.calls[1][2].clientMessageId).not.toBe(failedId);
   });
 
   it('blocks sending while uploads are pending and rejects oversized or unsupported files', async () => {

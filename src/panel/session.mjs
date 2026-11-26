@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { ensureDefaultPanelWorkspace } from '../default-workspace.mjs';
 import { panelCoordinationInstructions, panelPrivateInstructions } from '../prompts.mjs';
+import { normalizeApprovalMode } from '../core/approval-decisions.mjs';
 import * as conversationsAgg from '../aggregates/conversations.mjs';
 import * as panelAgg from '../aggregates/panel.mjs';
 
@@ -93,10 +94,11 @@ export function panelInstructions(bus, session, panelAgent, activeTeamId = null)
 }
 
 /** 创建 Panel Agent:校验宿主/模型目录/访问级别,事务内落库并建私聊会话。 */
-export async function createPanelAgent(bus, { name, host, model_provider, model, reasoning_effort, workspace, access = 'read-only' }) {
+export async function createPanelAgent(bus, { name, host, model_provider, model, reasoning_effort, workspace, access = 'read-only', approvalMode }) {
   if (bus.panelAgent()) throw new Error('当前数据目录已经存在 Panel Agent');
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) throw new Error('Panel Agent 名称无效');
   if (!['read-only', 'workspace-write', 'full-access'].includes(access)) throw new Error('Panel Agent 访问级别无效');
+  const nextApprovalMode = normalizeApprovalMode(approvalMode);
   bus.requireHost(host);
   bus.requirePanelAccess(host, access);
   // 未指定私人工作区时使用跨系统默认目录:开箱即用,不必先手动选择。
@@ -137,6 +139,7 @@ export async function createPanelAgent(bus, { name, host, model_provider, model,
       reasoningEffort: effort,
       workspace: panelWorkspace,
       access,
+      approvalMode: nextApprovalMode,
       created: now,
       updated: now,
     });
@@ -147,12 +150,15 @@ export async function createPanelAgent(bus, { name, host, model_provider, model,
 }
 
 /** 更新 Panel Agent 配置;宿主/模型变化时按范围清空会话绑定。 */
-export async function updatePanelAgent(bus, { name, host, model_provider, model, reasoning_effort, workspace, access }) {
+export async function updatePanelAgent(bus, { name, host, model_provider, model, reasoning_effort, workspace, access, approvalMode }) {
   const agent = bus.panelAgent();
   if (!agent) throw new Error('Panel Agent 尚未创建');
   if ([...bus.running.values()].some(item => item.endpoint.owner_kind === 'panel_agent')) {
     throw new Error('Panel Agent 正在运行，不能修改配置');
   }
+  const nextApprovalMode = approvalMode === undefined
+    ? (agent.approval_mode ?? 'auto')
+    : normalizeApprovalMode(approvalMode);
   if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.trim().length > 100)) {
     throw new Error('Panel Agent 名称无效');
   }
@@ -198,6 +204,7 @@ export async function updatePanelAgent(bus, { name, host, model_provider, model,
       reasoningEffort: effort,
       workspace: nextWorkspace,
       access: nextAccess,
+      approvalMode: nextApprovalMode,
       updated: now,
     });
     if (hostModelChanged) {
@@ -206,6 +213,11 @@ export async function updatePanelAgent(bus, { name, host, model_provider, model,
       conversationsAgg.clearSessionsForPanelAgent(bus.store, agent.id, { privateOnly: true });
     }
   });
+  if (hostModelChanged) {
+    bus.toolApprovals?.clearSessionAllowlistForPanelAgent(agent.id);
+  } else if (privateChanged) {
+    bus.toolApprovals?.clearSessionAllowlistForPanelAgent(agent.id, { privateOnly: true });
+  }
   return bus.panelAgentState();
 }
 

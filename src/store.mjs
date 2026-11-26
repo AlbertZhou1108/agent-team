@@ -286,7 +286,7 @@ export class Store {
 
   pending() {
     return this.all(`SELECT m.* FROM messages m JOIN groups g ON g.id=m.group_id
-      WHERE (g.state IS NULL OR g.state='open') AND m.kind='send' AND m.awaiting=1
+      WHERE (g.state IS NULL OR g.state='open') AND m.kind='send' AND m.awaiting=1 AND m.withdrawn IS NULL
       AND (
         EXISTS(SELECT 1 FROM members r WHERE r.id=m.recipient AND r.removed IS NULL)
         OR EXISTS(SELECT 1 FROM team_lead_controllers c WHERE c.group_id=m.group_id AND c.controller_kind='panel_agent' AND c.controller_id=m.recipient AND c.state='active')
@@ -358,10 +358,10 @@ export class Store {
     return this.transaction(() => {
       if (this.get('SELECT 1 FROM attached WHERE message_id=?', message.id)) return null;
       if (conversation.member_id) this.member(conversation.member_id);
-      const notes = this.all(`SELECT m.* FROM messages m WHERE m.recipient=? AND m.kind IN ('note','system')
+      const notes = this.all(`SELECT m.* FROM messages m WHERE m.recipient=? AND m.kind IN ('note','system') AND m.withdrawn IS NULL
         AND NOT EXISTS(SELECT 1 FROM attached a WHERE a.message_id=m.id) ORDER BY m.seq`, message.recipient);
       const candidates = this.all(`SELECT m.* FROM messages m WHERE ${conversation.context === 'coordination' ? '' : 'm.sender=? AND '}m.recipient=? AND m.kind='send' AND m.id!=?
-        AND m.awaiting=1 ORDER BY m.seq`, ...(conversation.context === 'coordination' ? [] : [message.sender]), message.recipient, message.id);
+        AND m.awaiting=1 AND m.withdrawn IS NULL ORDER BY m.seq`, ...(conversation.context === 'coordination' ? [] : [message.sender]), message.recipient, message.id);
       const additional = [];
       for (const candidate of candidates) if (canBatch([message, ...additional, candidate])) additional.push(candidate);
       // 派工引用单独存表,投递时作为消息的附加字段交给成员;不修改 messages 核心表。

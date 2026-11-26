@@ -1,33 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Check, Circle, CircleHelp, TriangleAlert } from '@lucide/vue';
+import { CircleHelp, LoaderCircle, TriangleAlert } from '@lucide/vue';
 import { directiveStatus } from './directive-status';
 import type { TeamDirectiveReceipt } from '@/shared/api/raw-types';
 
 const props = defineProps<{
   receipt: TeamDirectiveReceipt;
-  /** 气泡靠哪一侧：贴右时回执也跟着靠右。 */
-  align?: 'start' | 'end';
+  /** 就地编辑态时左侧留空，由编辑框自身表达状态。 */
+  editing?: boolean;
 }>();
 
 const emit = defineEmits<{ open: [receipt: TeamDirectiveReceipt] }>();
 
-const state = computed(() => directiveStatus(props.receipt));
+const state = computed(() => directiveStatus(props.receipt, { editing: props.editing }));
 
-// 图标承担"一眼分辨"：勾=正常、三角=异常、问号=不知道、空心圆=在路上。
-const icon = computed(() => {
-  switch (state.value.tone) {
-    case 'success':
-      return Check;
-    case 'warning':
-    case 'danger':
-      return TriangleAlert;
-    case 'info':
-      return CircleHelp;
-    default:
-      return Circle;
-  }
-});
+const tagIcon = computed(() => (state.value.tone === 'info' ? CircleHelp : TriangleAlert));
 
 function onClick() {
   if (state.value.interactive) emit('open', props.receipt);
@@ -35,30 +22,35 @@ function onClick() {
 </script>
 
 <template>
-  <!-- 回执只说明"这条消息走没走到",不承载报错正文:完整原因在弹窗里。
-       五种状态长得一样——平时一颗图标圆,hover 展开文字;
-       "能不能点"只落在光标和点击行为上,不影响外观与动效。 -->
-  <p
-    class="message-receipt"
-    :class="align === 'end' && 'message-receipt--end'"
+  <!-- 气泡左侧单一状态位（6 态收敛）：
+       - delivered / editing：留空不显示
+       - queued：纯转圈 Loading（无文字 Tag）
+       - 异常 / 失败 / 待核实：可点击语义 Tag，点开投递详情弹窗 -->
+  <span
+    v-if="state.display !== 'hidden'"
+    class="message-receipt-slot"
     aria-live="polite"
   >
-    <component
-      :is="state.interactive ? 'button' : 'span'"
-      class="message-receipt-tag"
-      :type="state.interactive ? 'button' : undefined"
-      :data-interactive="state.interactive || undefined"
-      :data-static="state.interactive ? undefined : ''"
+    <span
+      v-if="state.display === 'spinner'"
+      class="message-receipt-spinner"
+      role="status"
+      aria-label="排队中"
+      title="排队中"
+    >
+      <LoaderCircle class="size-3.5 message-receipt-spin text-muted-foreground" aria-hidden="true" />
+    </span>
+    <button
+      v-else
+      type="button"
+      class="message-receipt-error-tag"
       :data-tone="state.tone"
-      :aria-label="state.interactive ? `${state.label}，查看详情` : undefined"
+      :aria-label="`${state.label}，查看详情`"
+      :title="`${state.label}，点击查看详情`"
       @click="onClick"
     >
-      <component :is="icon" />
-      <span class="receipt-extra">
-        <span class="receipt-extra-inner">
-          <span class="receipt-label">{{ state.label }}</span>
-        </span>
-      </span>
-    </component>
-  </p>
+      <component :is="tagIcon" class="size-3 shrink-0" aria-hidden="true" />
+      <span>{{ state.label }}</span>
+    </button>
+  </span>
 </template>

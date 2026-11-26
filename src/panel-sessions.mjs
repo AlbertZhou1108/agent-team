@@ -48,6 +48,12 @@ export class PanelSessions {
   async panelPrivateTurn(options) { return turnsDomain.panelPrivateTurn(this.bus, options); }
   async panelHomeSummaryTurn() { return turnsDomain.panelHomeSummaryTurn(this.bus); }
   resetPanelPrivateSession() { return turnsDomain.resetPanelPrivateSession(this.bus); }
+  panelPendingDirective() { return turnsDomain.panelPendingDirective(this.bus); }
+  holdPanelPendingDirective(options) { return turnsDomain.holdPanelPendingDirective(this.bus, options); }
+  releasePanelPendingDirectiveHold(options) { return turnsDomain.releasePanelPendingDirectiveHold(this.bus, options); }
+  editPanelPendingDirective(options) { return turnsDomain.editPanelPendingDirective(this.bus, options); }
+  withdrawPanelPendingDirective(options) { return turnsDomain.withdrawPanelPendingDirective(this.bus, options); }
+  async interruptPanelPendingDirective(options) { return turnsDomain.interruptPanelPendingDirective(this.bus, options); }
   async stopPanel() { return turnsDomain.stopPanel(this.bus); }
   resolvePanelRuntime(turnId, reason) { return turnsDomain.resolvePanelRuntime(this.bus, turnId, reason); }
   panelInteractionAnchor(session, panelAgent, origin, text) {

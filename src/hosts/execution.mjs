@@ -31,6 +31,17 @@ export function browserToolCapability({ effectivePolicy = null, requested = fals
   return { toolBrowser: true, browserReason: null };
 }
 
+/** 宿主是否具备运行时双向工具审批能力：不支持时诚实声明 false 与可读原因，绝不外层伪造。 */
+export function approvalToolCapability({ supported = false, reason = null } = {}) {
+  if (supported === true) {
+    return { approvalSupported: true, approvalReason: null };
+  }
+  return {
+    approvalSupported: false,
+    approvalReason: reason ?? '该宿主依赖静态执行策略，不支持运行时逐次工具审批',
+  };
+}
+
 export function memberExecutionCapabilities(traits = {}, { mode, allowShell, platform = process.platform } = {}) {
   if (mode === 'communication') {
     return { effectivePolicy: 'communication', capabilities: [], reason: '仅允许团队通信' };

@@ -10,7 +10,7 @@ import { ATTACHMENT_IMAGE_TYPES } from '../../attachments.mjs';
 import { modelCatalog } from '../../hosts/catalog.mjs';
 import { telemetryObservation } from '../../observation.mjs';
 import { capability, capabilities, executionConditions, tokenConditions } from '../../capability-contract.mjs';
-import { memberExecutionCapabilities, browserToolCapability } from '../../hosts/execution.mjs';
+import { memberExecutionCapabilities, browserToolCapability, approvalToolCapability } from '../../hosts/execution.mjs';
 
 /** 项目操作依赖沙箱命令；只读策略下仍保留只读沙箱 shell。 */
 export const CODEX_TRAITS = Object.freeze({
@@ -71,17 +71,23 @@ export function turnText(live) {
 
 export function createCodexHost({ command = 'codex', model, reasoningEffort, env = {} }) {
   const lifecycle = createCliLifecycle('codex', command, value => { command = value; });
-  let child, init, nextId = 0, stderr = '', serverNames = [];
+  let child, init, nextId = 0, stderr = '', serverNames = [], forceStopping = false;
   const pending = new Map(), active = new Map(), ended = new Map(), waits = new Map();
   const usageBaselines = new Map(), turnBaselines = new Map(), emittedTurns = new Set();
-  const send = value => child.stdin.write(JSON.stringify(value) + '\n');
-  const fail = error => {
-    error.runtimeUnknown = true;
-    for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(error); }
+  const send = value => {
+    if (child?.stdin?.writable) child.stdin.write(JSON.stringify(value) + '\n');
+  };
+  const fail = (error, { force = forceStopping } = {}) => {
+    const failure = force
+      ? Object.assign(new Error('Codex 回合已强制停止'), { aborted: true, forceStopped: true })
+      : Object.assign(error, { runtimeUnknown: true });
+    for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(failure); }
     pending.clear();
-    for (const entry of waits.values()) { clearTimeout(entry.timer); entry.reject(error); }
+    for (const entry of waits.values()) { clearTimeout(entry.timer); entry.reject(failure); }
     waits.clear();
+    ended.clear();
     child = null; init = null;
+    if (force) stderr = '';
   };
   function request(method, params, timeout = 60000) {
     return new Promise((resolve, reject) => {
@@ -192,11 +198,73 @@ export function createCodexHost({ command = 'codex', model, reasoningEffort, env
       }
     }
     if ('id' in row && row.method) {
-      if (row.method !== 'item/tool/call' || !context) return send({ id: row.id, error: { code: -32601, message: 'Unowned or unsupported request' } });
+      if (!context) return send({ id: row.id, error: { code: -32601, message: 'Unowned or unsupported request' } });
+      if (row.method === 'item/commandExecution/requestApproval' || row.method === 'execCommandApproval') {
+        const rawCmd = row.params?.command;
+        const parsedCmd = Array.isArray(row.params?.parsedCmd) ? row.params.parsedCmd.map(item => item?.cmd).filter(Boolean).join(' ') : '';
+        const command = Array.isArray(rawCmd) ? rawCmd.join(' ') : String(rawCmd ?? parsedCmd ?? '');
+        try {
+          const verdict = context.onApprovalRequest
+            ? await context.onApprovalRequest({
+              callId: String(row.params?.itemId ?? row.params?.callId ?? row.id),
+              toolKind: 'shell',
+              toolName: 'commandExecution',
+              summary: command || '执行 Shell 命令',
+              command,
+              detail: {
+                command,
+                cwd: row.params?.cwd ?? context.workspace,
+                reason: row.params?.reason ?? null,
+              },
+            })
+            : { allow: true };
+          send({ id: row.id, result: { decision: verdict?.allow ? 'accept' : 'decline' } });
+        } catch {
+          send({ id: row.id, result: { decision: 'decline' } });
+        }
+        return;
+      }
+      if (row.method === 'item/fileChange/requestApproval' || row.method === 'applyPatchApproval') {
+        const rawChanges = Array.isArray(row.params?.changes)
+          ? row.params.changes
+          : context.startedItems?.get(String(row.params?.itemId ?? ''))?.changes;
+        const changePaths = Array.isArray(rawChanges)
+          ? rawChanges.map(item => item?.path).filter(p => typeof p === 'string' && p.trim())
+          : [];
+        const filePath = row.params?.filePath ?? row.params?.path ?? changePaths[0] ?? null;
+        const filePaths = changePaths.length ? changePaths : (filePath ? [filePath] : []);
+        try {
+          const verdict = context.onApprovalRequest
+            ? await context.onApprovalRequest({
+              callId: String(row.params?.itemId ?? row.params?.callId ?? row.id),
+              toolKind: 'file_write',
+              toolName: 'fileChange',
+              summary: filePaths.length > 1 ? `修改 ${filePaths.length} 个文件（${filePath} 等）` : filePath ? `修改文件 ${filePath}` : '修改工作区文件',
+              filePath,
+              filePaths,
+              detail: {
+                filePath,
+                filePaths,
+                changes: rawChanges ?? null,
+                reason: row.params?.reason ?? null,
+              },
+            })
+            : { allow: true };
+          send({ id: row.id, result: { decision: verdict?.allow ? 'accept' : 'decline' } });
+        } catch {
+          send({ id: row.id, result: { decision: 'decline' } });
+        }
+        return;
+      }
+      if (row.method !== 'item/tool/call') return send({ id: row.id, error: { code: -32601, message: 'Unowned or unsupported request' } });
       const name = row.params.tool;
       if (!name.startsWith('agent_team_')) return send({ id: row.id, error: { code: -32601, message: 'Unowned tool' } });
       try { const value = await context.onTool(name.slice(11), row.params.arguments, { nativeCallId: row.params.callId }); send({ id: row.id, result: { contentItems: [{ type: 'inputText', text: JSON.stringify(value) }], success: true } }); }
       catch (error) { send({ id: row.id, result: { contentItems: [{ type: 'inputText', text: error.message }], success: false } }); }
+    }
+    if (row.method === 'item/started' && row.params?.item?.id && context) {
+      context.startedItems ??= new Map();
+      context.startedItems.set(String(row.params.item.id), row.params.item);
     }
     if (row.method === 'item/started' && row.params.item?.type === 'collabAgentToolCall' && context) {
       const turnId = row.params.turnId;
@@ -246,13 +314,15 @@ export function createCodexHost({ command = 'codex', model, reasoningEffort, env
     init = (async () => {
       // env 允许宿主规格注入引擎环境(如桌面引擎的 CODEX_HOME=框架私有目录),
       // 与进程自身环境合并,宿主认证与账号仍由引擎自己管理。
-      child = spawn(command, ['app-server', '--stdio'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
-      child.stdin.on('error', () => {});
-      child.stderr.on('data', data => { stderr = (stderr + data.toString()).slice(-2000); });
-      child.on('error', fail);
-      child.on('exit', (code, signal) => fail(new Error(`Codex app-server 退出 (${code ?? signal})：${stderr}`)));
-      createInterface({ input: child.stdout }).on('line', line => {
-        try { const row = JSON.parse(line); receive(row).catch(error => fail(error)); }
+      const spawned = spawn(command, ['app-server', '--stdio'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+      child = spawned;
+      spawned.stdin.on('error', () => {});
+      spawned.stderr.on('data', data => { stderr = (stderr + data.toString()).slice(-2000); });
+      spawned.on('error', error => { if (child === spawned) fail(error); });
+      spawned.on('exit', (code, signal) => { if (child === spawned) fail(new Error(`Codex app-server 退出 (${code ?? signal})：${stderr}`)); });
+      createInterface({ input: spawned.stdout }).on('line', line => {
+        if (child !== spawned) return;
+        try { const row = JSON.parse(line); receive(row).catch(error => { if (child === spawned) fail(error); }); }
         catch { /* Non-protocol stdout is ignored; protocol requests still time out honestly. */ }
       });
       await request('initialize', { clientInfo: { name: 'agent-team', version }, capabilities: { experimentalApi: true } });
@@ -304,8 +374,11 @@ export function createCodexHost({ command = 'codex', model, reasoningEffort, env
       return {
         ...report,
         ...browserToolCapability({ effectivePolicy: report.effectivePolicy, requested: allowBrowser === true, supported: true }),
+        ...approvalToolCapability({ supported: true }),
       };
     },
+    approvalSupported: true,
+    approvalReason: null,
     supportsPanelAccess() {
       return { supported: true };
     },
@@ -329,8 +402,9 @@ export function createCodexHost({ command = 'codex', model, reasoningEffort, env
       const config = codexPolicyConfig(policy, serverNames);
       const signature = JSON.stringify({ config, tools: context.tools.map(t => t.name) });
       if (endpoint.session && !sameSessionConfiguration(context.previousPolicy?.signature, signature)) throw new Error('Codex会话工具配置已变更或尚未验证；请由用户reset-session后重新建立，不会静默切换会话');
+      const approvalPolicy = policy.mode !== 'communication' && policy.approvalMode === 'ask' ? 'untrusted' : 'never';
       const options = {
-        cwd: context.workspace, approvalPolicy: 'never', sandbox, developerInstructions: instructions,
+        cwd: context.workspace, approvalPolicy, sandbox, developerInstructions: instructions,
         ...(selectedModel ? { model: selectedModel } : {}),
         config,
       };
@@ -363,7 +437,7 @@ export function createCodexHost({ command = 'codex', model, reasoningEffort, env
       signal.addEventListener('abort', interrupt, { once: true });
       try {
         if (signal.aborted) throw new Error('回合已中断');
-        turn = (await request('turn/start', { threadId: thread, input: codexTurnInput(prompt, context.attachments), approvalPolicy: 'never', sandboxPolicy: turnSandboxPolicy, ...turnOverrides })).turn;
+        turn = (await request('turn/start', { threadId: thread, input: codexTurnInput(prompt, context.attachments), approvalPolicy, sandboxPolicy: turnSandboxPolicy, ...turnOverrides })).turn;
         context.onNativeTurn(turn.id);
         live.currentNativeTurnId = turn.id;
         onAccepted();
@@ -384,6 +458,19 @@ export function createCodexHost({ command = 'codex', model, reasoningEffort, env
         }
         return text;
       } finally { signal.removeEventListener('abort', interrupt); active.delete(thread); }
+    },
+    async forceStop() {
+      const target = child;
+      if (!target) return;
+      forceStopping = true;
+      try {
+        await stopHost(target);
+        if (child === target) {
+          fail(new Error('Codex 回合已强制停止'), { force: true });
+        }
+      } finally {
+        forceStopping = false;
+      }
     },
     async close() {
       await stopHost(child);

@@ -29,7 +29,7 @@ function writeAttachmentError(response, error) {
 }
 
 export function panelRoutes(context) {
-    const { bus, url, request, fail, readJsonBody, cursor, response } = context;
+    const { bus, url, request, fail, failJson, readJsonBody, cursor, response } = context;
     const streamRoute = (pattern, options) => createStreamRoute(context, pattern, options);
     return [
         { methods: ['GET'], archived: false, matches: url => url.pathname === '/api/files', handle: async () => {
@@ -66,6 +66,18 @@ export function panelRoutes(context) {
             eventName: 'panel-stream',
             snapshot: () => bus.panelStreaming(),
             forward: () => true,
+            extraEvents: [
+                {
+                    busEvent: 'directive-update',
+                    type: 'directive-update',
+                    forward: payload => payload?.scope === 'panel-private',
+                },
+                {
+                    busEvent: 'pending-queue-update',
+                    type: 'pending-queue-update',
+                    forward: payload => payload?.scope === 'panel-private',
+                },
+            ],
         }),
         { methods: ["POST"], archived: false, matches: url => (/^\/api\/panel-agent(?:\/(?:update|messages|stop|resolve-runtime|reset-session))?$/.test(url.pathname) || /^\/api\/interactions\/[^/]+\/answer$/.test(url.pathname) || /^\/api\/teams\/[^/]+\/(?:takeover|handback)$/.test(url.pathname) || /^\/api\/teams\/[^/]+\/members\/[^/]+\/model$/.test(url.pathname)), handle: async () => {
                 let value;
@@ -84,8 +96,13 @@ export function panelRoutes(context) {
                             activeTeamId: body.activeTeamId ?? null,
                             clientMessageId: body.clientMessageId ?? null,
                             attachmentIds: Array.isArray(body.attachmentIds) ? body.attachmentIds : [],
+                            mode: body.mode ?? null,
+                            async: body.async === true,
                         });
                     } catch (error) {
+                        if (error?.status) {
+                            return failJson(error.status, error);
+                        }
                         if (error?.code) {
                             writeAttachmentError(response, error);
                             return;
@@ -190,6 +207,35 @@ export function panelRoutes(context) {
                 return;
             } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/panel-agent'), handle: async () => { let value; value = bus.panelBrowserState(url.searchParams.get('summary') === '1'); return value; } },
+        { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/panel-agent/pending-queue'), handle: async () => bus.pendingQueue({ panelPrivate: true }) },
+        { methods: ["GET", "PATCH", "DELETE"], archived: false, matches: url => (url.pathname === '/api/panel-agent/pending-directive'), handle: async () => {
+            try {
+                if (request.method === 'GET') return { pending: bus.panelPendingDirective() };
+                if (request.method === 'PATCH') {
+                    if (!(request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return fail(415, '需要 application/json');
+                    return bus.editPanelPendingDirective(await readJsonBody(request));
+                }
+                const hasBody = (request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json');
+                const body = hasBody ? await readJsonBody(request) : {};
+                return bus.withdrawPanelPendingDirective(body);
+            } catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
+        { methods: ["POST", "DELETE"], archived: false, matches: url => (url.pathname === '/api/panel-agent/pending-directive/hold'), handle: async () => {
+            try {
+                const hasBody = (request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json');
+                const body = hasBody ? await readJsonBody(request) : {};
+                return request.method === 'POST'
+                    ? bus.holdPanelPendingDirective(body)
+                    : bus.releasePanelPendingDirectiveHold(body);
+            } catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
+        { methods: ["POST"], archived: false, matches: url => (url.pathname === '/api/panel-agent/pending-directive/interrupt'), handle: async () => {
+            try {
+                const hasBody = (request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json');
+                const body = hasBody ? await readJsonBody(request) : {};
+                return await bus.interruptPanelPendingDirective(body);
+            } catch (error) { return failJson(error?.status ?? 400, error); }
+        } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/panel-agent/records'), handle: async () => { let value; value = bus.panelMessagePage({ history: url.searchParams.get('history') === '1', before: Number(url.searchParams.get('before')) || 0 }); return value; } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/panel-agent/conversation'), handle: async () => { let value; value = bus.panelConversation(cursor(url)); return value; } },
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/panel-agent/teams'), handle: async () => { let value; value = bus.panelTeamViews(); return value; } },

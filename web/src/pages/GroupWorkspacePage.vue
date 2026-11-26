@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, provide, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useQueryClient, type InfiniteData } from '@tanstack/vue-query';
 import { useMediaQuery } from '@vueuse/core';
 import { toast } from 'vue-sonner';
 import { PanelRightOpen, Search } from '@lucide/vue';
@@ -10,6 +11,7 @@ import CreateTeam from '@/features/groups/CreateTeam.vue';
 import TeamHome from '@/features/groups/TeamHome.vue';
 import PanelAgentPanel from '@/features/panel-agent/PanelAgentPanel.vue';
 import ConversationWorkspace from '@/features/messages/ConversationWorkspace.vue';
+import PendingQueueDrawer from '@/features/messages/PendingQueueDrawer.vue';
 import TeamDirectiveComposer from '@/features/messages/TeamDirectiveComposer.vue';
 import SessionSwitcher from '@/features/sessions/SessionSwitcher.vue';
 import TeamTraceWorkspace from '@/features/sessions/TeamTraceWorkspace.vue';
@@ -25,8 +27,13 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUiStore } from '@/stores/ui';
 import { useRightPaneTabsStore } from '@/stores/right-pane-tabs';
 import { usePreferencesStore } from '@/stores/preferences';
+import { useTeamDirectiveStore } from '@/stores/team-directives';
 import { splitPlainTextFileRefs } from '@/features/messages/file-refs';
+import { usePendingDirectiveEditor } from '@/features/messages/use-pending-directive-editor';
+import { useTeamPendingDirectiveQuery, useTeamPendingQueueQuery } from '@/features/queries';
+import { queryKeys } from '@/features/query-keys';
 import { api } from '@/shared/api/client';
+import type { MessageRow, ToolApprovalDecision } from '@/shared/api/raw-types';
 import {
   BUILTIN_PLUGINS,
   builtinPlugin,
@@ -177,11 +184,114 @@ const workspaceView = computed<WorkspaceView>(() => {
   return 'chat';
 });
 
+const queryClient = useQueryClient();
+const teamDirectiveStore = useTeamDirectiveStore();
+const pendingDirectiveQuery = useTeamPendingDirectiveQuery(() => groupId.value || undefined);
+const pendingQueueQuery = useTeamPendingQueueQuery(() => groupId.value || undefined);
+const pendingDirective = computed(() => pendingDirectiveQuery.data.value ?? null);
+const pendingQueueItems = computed(() => pendingQueueQuery.data.value?.items ?? []);
+const approvalBusyId = ref<string | null>(null);
+const teamStopping = ref(false);
+
+function patchCachedTeamMessage(targetGroupId: string, messageId: string, text: string) {
+  teamDirectiveStore.patchAcceptedMessage(targetGroupId, messageId, text);
+  queryClient.setQueriesData<MessageRow[]>(
+    { queryKey: ['messages', targetGroupId] },
+    (rows) => rows?.map((row) => (row.id === messageId ? { ...row, text } : row)),
+  );
+  queryClient.setQueriesData<InfiniteData<MessageRow[]>>(
+    { queryKey: ['message-history', targetGroupId] },
+    (data) =>
+      data
+        ? { ...data, pages: data.pages.map((page) => page.map((row) => (row.id === messageId ? { ...row, text } : row))) }
+        : data,
+  );
+}
+
+function removeCachedTeamMessage(targetGroupId: string, messageId: string) {
+  teamDirectiveStore.removeAcceptedMessage(targetGroupId, messageId);
+  queryClient.setQueriesData<MessageRow[]>(
+    { queryKey: ['messages', targetGroupId] },
+    (rows) => rows?.filter((row) => row.id !== messageId),
+  );
+  queryClient.setQueriesData<InfiniteData<MessageRow[]>>(
+    { queryKey: ['message-history', targetGroupId] },
+    (data) =>
+      data
+        ? { ...data, pages: data.pages.map((page) => page.filter((row) => row.id !== messageId)) }
+        : data,
+  );
+}
+
+async function refreshTeamDirectiveState() {
+  if (!groupId.value) return;
+  await Promise.all([
+    pendingDirectiveQuery.refetch(),
+    directivesQuery.refetch(),
+    messagesQuery.refetch(),
+    refreshResources(),
+  ]);
+}
+
+const directiveEditor = usePendingDirectiveEditor(pendingDirective, {
+  scopeKey: groupId,
+  hold: (messageId, scope) => api.holdTeamPendingDirective(scope, { messageId }),
+  releaseHold: (messageId, scope) => api.releaseTeamPendingDirectiveHold(scope, { messageId }),
+  saveEdit: async (messageId, text, scope) => {
+    const result = await api.editTeamPendingDirective(scope, { text, messageId });
+    patchCachedTeamMessage(scope, messageId, result.message?.text ?? text);
+    return result;
+  },
+  withdraw: async (messageId, scope) => {
+    const result = await api.withdrawTeamPendingDirective(scope, { messageId });
+    removeCachedTeamMessage(scope, messageId);
+    return result;
+  },
+  interrupt: (messageId, scope) => api.interruptTeamPendingDirective(scope, { messageId }),
+  onSettled: async (scope) => {
+    if (scope && scope === groupId.value) await refreshTeamDirectiveState();
+  },
+});
+
+async function resolveTeamToolApproval(id: string, decision: ToolApprovalDecision) {
+  if (approvalBusyId.value) return;
+  approvalBusyId.value = id;
+  try {
+    await api.resolveToolApproval(id, decision);
+    await Promise.all([pendingQueueQuery.refetch(), refreshResources()]);
+  } catch (error) {
+    toast.error('处理审批失败', { description: error instanceof Error ? error.message : String(error) });
+  } finally {
+    approvalBusyId.value = null;
+  }
+}
+
 // 团队流与页面同生命周期切换；消息落库后的清理在组合式函数内部完成。
 const { activeStreams: activeTeamStreaming } = useTeamStream({
   groupId,
   rows: () => messagesQuery.rows.value,
   refetch: () => messagesQuery.refetch(),
+  onDirectiveUpdate: (event) => {
+    const targetGroupId = groupId.value;
+    if (!targetGroupId) return;
+    if (event.directive !== undefined) {
+      queryClient.setQueryData(queryKeys.teamPendingDirective(targetGroupId), event.directive);
+    } else {
+      void pendingDirectiveQuery.refetch();
+    }
+    if (event.action === 'edited' && event.messageId && event.message?.text) {
+      patchCachedTeamMessage(targetGroupId, event.messageId, event.message.text);
+    } else if (event.action === 'withdrawn' && event.messageId) {
+      removeCachedTeamMessage(targetGroupId, event.messageId);
+    }
+    void directivesQuery.refetch();
+    void messagesQuery.refetch();
+    void refreshResources();
+  },
+  onPendingQueueUpdate: () => {
+    void pendingQueueQuery.refetch();
+    void interactionsQuery.refetch();
+  },
 });
 // 左侧团队列表运行指示：聚合全量 homeQuery 与当前团队实时流，当前团队零延迟响应。
 const sidebarRunningByGroup = computed<Record<string, number>>(() => {
@@ -193,12 +303,15 @@ const sidebarRunningByGroup = computed<Record<string, number>>(() => {
   return counts;
 });
 async function stopTeamRun(memberId?: string) {
-  if (!groupId.value) return;
+  if (!groupId.value || teamStopping.value) return;
+  teamStopping.value = true;
   try {
     await api.stopTeam(groupId.value, memberId);
     await refreshResources();
   } catch (error) {
     toast.error('停止运行失败', { description: error instanceof Error ? error.message : String(error) });
+  } finally {
+    teamStopping.value = false;
   }
 }
 // 流视图以取值函数交给消息流:token 级更新只重渲染流式子组件,不波及已定稿消息。
@@ -514,6 +627,10 @@ function onMemberPolicySaved() {
           :stream-source="readTeamStreamViews"
           :directives="directivesQuery.data.value ?? []"
           :interactions="interactionsQuery.data.value ?? []"
+          :pending-directive="pendingDirective"
+          :editing-message-id="directiveEditor.editingMessageId.value"
+          :edit-draft="directiveEditor.editDraft.value"
+          :directive-busy="directiveEditor.busy.value"
           :title="conversationTitle"
           :selected-pair="selectedPair"
           :hosts="endpointHosts"
@@ -526,6 +643,12 @@ function onMemberPolicySaved() {
           retryable
           @retry="refreshResources(); messagesQuery.refetch()"
           @load-more="messagesQuery.fetchNextPage()"
+          @update:edit-draft="directiveEditor.editDraft.value = $event"
+          @start-edit="directiveEditor.startEdit($event)"
+          @cancel-edit="directiveEditor.cancelEdit()"
+          @save-edit="directiveEditor.saveEdit()"
+          @withdraw-directive="directiveEditor.withdrawDirective($event)"
+          @interrupt-directive="directiveEditor.interruptDirective($event)"
           :on-reach-bottom="markGroupRead"
           :on-stop-run="stopTeamRun"
         >
@@ -622,14 +745,31 @@ function onMemberPolicySaved() {
               @load-more="loadInspectorMore"
             />
           </template>
+          <template #drawer>
+            <PendingQueueDrawer
+              :items="pendingQueueItems"
+              :scope-key="`team:${groupId}`"
+              :busy-id="approvalBusyId"
+              @resolve-approval="resolveTeamToolApproval"
+              @answered="pendingQueueQuery.refetch()"
+            />
+          </template>
           <template #composer>
-            <TeamDirectiveComposer v-if="group" :key="groupId" :group-id="groupId"
+            <TeamDirectiveComposer
+              v-if="group"
+              :key="groupId"
+              :group-id="groupId"
               :controller-id="currentControllerId"
               :archived="group.state === 'archived'"
+              :running="runningEndpoints.length > 0"
+              :stopping="teamStopping"
+              :has-pending-directive="Boolean(pendingDirective)"
               :in-coordination="Boolean(selectedPair) || Boolean(selectedEndpoint && selectedEndpoint.context !== 'coordination' && selectedEndpoint.context !== 'panel-coordination')"
               :active-session-label="conversationTitle"
               :mentions="currentMembers"
-              @sent="router.replace({ query: teamConversationAfterSend(route.query) })" />
+              @sent="router.replace({ query: teamConversationAfterSend(route.query) })"
+              @stop="stopTeamRun()"
+            />
           </template>
         </ConversationWorkspace>
 

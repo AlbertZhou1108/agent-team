@@ -3,7 +3,14 @@ import { buildOutlineSegments, layoutOutlineBands, OUTLINE_BAND_PITCH, OUTLINE_M
 import type { OutlineSegment } from '@/features/messages/outline-segments';
 import type { MessageView } from '@/shared/models/view-types';
 import { directiveStatus } from '@/features/messages/directive-status';
-import type { TeamDirectiveReceipt } from '@/shared/api/raw-types';
+import {
+  initialPendingDrawerState,
+  reconcilePendingDrawerState,
+  stepPendingDrawerIndex,
+  toolApprovalKindLabel,
+  toolApprovalPreview,
+} from '@/features/messages/pending-queue';
+import type { TeamDirectiveReceipt, ToolApprovalQueueItem } from '@/shared/api/raw-types';
 import { buildCompactArcPath, buildExpandedCurvePath, buildMemberActivitySummaries, buildTopology, detectNewFlights } from '@/features/messages/topology';
 import { buildRunRows, elapsedLabel, runPhaseOf, toolActionLabel } from '@/features/messages/run-rows';
 import type { StreamView } from '@/features/messages/adapters';
@@ -233,50 +240,117 @@ describe('directive-status', () => {
     ...over,
   });
 
-  describe('投递回执的展示形态', () => {
-    it('排队：中性色，不可点', () => {
+  describe('投递回执的 6 态收敛展示形态', () => {
+    it('排队：仅展示纯转圈 Loading，无文字 Tag 且不可点', () => {
       expect(directiveStatus(receipt({ status: 'queued' }))).toEqual({
-        label: '已排队',
+        display: 'spinner',
+        label: '排队中',
         tone: 'neutral',
         interactive: false,
       });
     });
 
-    it('已投递且无报错：绿色，不可点', () => {
+    it('编辑中（Edit Hold）：左侧状态位留空不展示', () => {
+      expect(directiveStatus(receipt({ status: 'queued' }), { editing: true })).toEqual({
+        display: 'hidden',
+        label: '',
+        tone: 'neutral',
+        interactive: false,
+      });
+    });
+
+    it('已投递且无报错：左侧状态位留空不展示', () => {
       expect(directiveStatus(receipt({ status: 'delivered' }))).toEqual({
-        label: '已投递',
+        display: 'hidden',
+        label: '',
         tone: 'success',
         interactive: false,
       });
     });
 
-    it('已投递但回合报错：降级为「运行异常」，用琥珀色并允许点开详情', () => {
+    it('已投递但回合报错：显示「运行异常」可点标签（琥珀色）', () => {
       const state = directiveStatus(receipt({ status: 'delivered', error: 'QUOTA: Insufficient Balance' }));
-      expect(state).toEqual({ label: '运行异常', tone: 'warning', interactive: true });
+      expect(state).toEqual({ display: 'tag', label: '运行异常', tone: 'warning', interactive: true });
       // 半失败不能和真正的投递失败共用红色。
       expect(state.tone).not.toBe('danger');
     });
 
-    it('投递失败：唯一使用红色的状态', () => {
+    it('投递失败：显示「投递失败」可点标签（红色）', () => {
       expect(directiveStatus(receipt({ status: 'failed', error: '宿主进程以退出码 1 结束' }))).toEqual({
+        display: 'tag',
         label: '投递失败',
         tone: 'danger',
         interactive: true,
       });
     });
 
-    it('待核实：蓝色问号，可点但不等同于失败', () => {
+    it('待核实：显示「待核实」可点标签（信息蓝）', () => {
       expect(directiveStatus(receipt({ status: 'unknown' }))).toEqual({
-        label: '投递待核实',
+        display: 'tag',
+        label: '待核实',
         tone: 'info',
         interactive: true,
       });
     });
 
-    it('空报错字符串不触发运行异常', () => {
+    it('空报错字符串不触发运行异常且保持隐藏', () => {
       expect(directiveStatus(receipt({ status: 'delivered', error: '' }))).toMatchObject({
-        label: '已投递',
+        display: 'hidden',
+        label: '',
         tone: 'success',
+      });
+    });
+  });
+
+  describe('pending-queue 抽屉状态与审批预览', () => {
+    it('新项抵达自动展开，手动收起后保持折叠直到再有新项', () => {
+      let state = initialPendingDrawerState();
+      state = reconcilePendingDrawerState(state, ['a1']);
+      expect(state).toMatchObject({ open: true, activeIndex: 0, manuallyCollapsed: false });
+
+      state = { ...state, open: false, manuallyCollapsed: true };
+      state = reconcilePendingDrawerState(state, ['a1']);
+      expect(state).toMatchObject({ open: false, manuallyCollapsed: true });
+
+      state = reconcilePendingDrawerState(state, ['a1', 'a2']);
+      expect(state).toMatchObject({ open: true, activeIndex: 1, manuallyCollapsed: false });
+
+      state = stepPendingDrawerIndex(state, 2, -1);
+      expect(state).toMatchObject({ activeIndex: 0, direction: 'back' });
+
+      state = reconcilePendingDrawerState(state, []);
+      expect(state).toEqual(initialPendingDrawerState());
+    });
+
+    it('按工具类别格式化审批标签与预览文本', () => {
+      const shellItem: ToolApprovalQueueItem = {
+        id: 'app-1',
+        kind: 'tool_approval',
+        queueKind: 'tool_approval',
+        groupId: 'g1',
+        memberId: 'm1',
+        panelAgentId: null,
+        actorName: '前端研发',
+        conversationId: 'c1',
+        turnId: 't1',
+        callId: 'call-1',
+        host: 'codex',
+        toolKind: 'shell',
+        toolName: 'Bash',
+        summary: '执行命令',
+        detail: { command: 'rm -rf dist', allowSessionEligible: true },
+        state: 'pending',
+        reason: null,
+        created: '2026-11-26T00:00:00.000Z',
+        resolved: null,
+      };
+      expect(toolApprovalKindLabel(shellItem.toolKind)).toBe('Shell 命令');
+      expect(toolApprovalKindLabel('file_write')).toBe('文件写入');
+      expect(toolApprovalPreview(shellItem)).toMatchObject({
+        command: 'rm -rf dist',
+        code: 'rm -rf dist',
+        allowSessionEligible: true,
+        allowSessionLabel: '本会话允许同类',
       });
     });
   });

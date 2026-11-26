@@ -325,8 +325,10 @@ test('a v25 database gains member policy columns and the member_policy interacti
   store.run("INSERT INTO members(id,group_id,name,host,role) VALUES('m1','g1','worker','fake','member')");
   store.run(`INSERT INTO messages(id,group_id,sender,recipient,kind,text,created) VALUES('msg1','g1','lead','m1','send','历史派工',?)`, NOW);
   store.run(`INSERT INTO interactions(id,group_id,context,turn_id,call_id,kind,payload,created) VALUES('i1','g1','pair:lead','t1','c1','member_model','{}',?)`, NOW);
-  // 回退为 v25 形状：同时剥离 v26 与后续版本追加列，按真实升级阶梯依次经 migrateV26 → migrateV27 → migrateV28。
-  store.db.exec(`ALTER TABLE groups DROP COLUMN workflow_template;
+  // 回退为 v25 形状：同时剥离 v26 与后续版本追加列，按真实升级阶梯依次经 migrateV26 → migrateV27 → migrateV28 → migrateV29。
+  store.db.exec(`ALTER TABLE groups DROP COLUMN approval_mode;
+    ALTER TABLE groups DROP COLUMN workflow_template;
+    ALTER TABLE members DROP COLUMN approval_mode;
     ALTER TABLE members DROP COLUMN pending_rollback_notice;
     ALTER TABLE members DROP COLUMN worktree_branch;
     ALTER TABLE members DROP COLUMN worktree_path;
@@ -706,7 +708,9 @@ test('a v26 database gains workflow_template and member worktree isolation colum
   let store = new Store(directory);
   store.run("INSERT INTO groups(id,name,workspace,created) VALUES('g1','G',?,?)", directory, NOW);
   store.run("INSERT INTO members(id,group_id,name,host,role) VALUES('m1','g1','worker','fake','member')");
-  store.db.exec(`ALTER TABLE groups DROP COLUMN workflow_template;
+  store.db.exec(`ALTER TABLE groups DROP COLUMN approval_mode;
+    ALTER TABLE groups DROP COLUMN workflow_template;
+    ALTER TABLE members DROP COLUMN approval_mode;
     ALTER TABLE members DROP COLUMN workspace_mode;
     ALTER TABLE members DROP COLUMN worktree_path;
     ALTER TABLE members DROP COLUMN worktree_branch;
@@ -782,7 +786,8 @@ test('v27 database upgrades to v28 with worktree checkpoints, settings and rollb
   store.run(
     "INSERT INTO members(id,group_id,name,host,role,workspace_mode,worktree_path,worktree_branch) VALUES('m1','g1','coder','fake','member','worktree','/tmp/wt/m1','agent-team/g1-coder')",
   );
-  store.db.exec(`ALTER TABLE members DROP COLUMN pending_rollback_notice;
+  store.db.exec(`ALTER TABLE members DROP COLUMN approval_mode;
+    ALTER TABLE members DROP COLUMN pending_rollback_notice;
     DROP TABLE IF EXISTS worktree_checkpoints;
     DROP TABLE IF EXISTS worktree_settings;`);
   store.setSchemaVersion(27);
@@ -790,7 +795,6 @@ test('v27 database upgrades to v28 with worktree checkpoints, settings and rollb
 
   store = new Store(directory);
   try {
-    assert.equal(SCHEMA_VERSION, 28);
     assert.equal(store.schemaVersion(), SCHEMA_VERSION);
     const member = store.get("SELECT * FROM members WHERE id='m1'");
     assert.equal(member.pending_rollback_notice, null);
@@ -839,6 +843,105 @@ test('v27 database upgrades to v28 with worktree checkpoints, settings and rollb
         normalize(store.get("SELECT sql FROM sqlite_master WHERE type='index' AND name='worktree_checkpoints_member'").sql),
         normalize(fresh.get("SELECT sql FROM sqlite_master WHERE type='index' AND name='worktree_checkpoints_member'").sql),
       );
+    } finally {
+      fresh.close();
+    }
+  } finally {
+    store.close();
+  }
+});
+
+test('v28 database upgrades to v29 with dispatch_settings, tool_approvals and additive columns', t => {
+  const directory = tempDir(t);
+  const freshDirectory = tempDir(t);
+  let store = new Store(directory);
+  store.run(
+    "INSERT INTO groups(id,name,workspace,lead,created,charter,policy,allow_shell) VALUES('g1','G','/tmp','m1',?,NULL,'workspace-write',1)",
+    NOW,
+  );
+  store.run(
+    "INSERT INTO members(id,group_id,name,host,role) VALUES('m1','g1','lead','fake','lead')",
+  );
+  store.run(
+    "INSERT INTO panel_agents(id,singleton,name,host,created,updated) VALUES('pa1',1,'Panel','fake',?,?)",
+    NOW, NOW,
+  );
+  store.run(
+    "INSERT INTO conversations(id,group_id,member_id,panel_agent_id,context,key,created,updated) VALUES('c1','g1','m1',NULL,'coordination','k1',?,?)",
+    NOW, NOW,
+  );
+  store.run(
+    "INSERT INTO messages(id,group_id,sender,recipient,kind,text,created) VALUES('msg1','g1','user','m1','send','历史指令',?)",
+    NOW,
+  );
+  store.run(
+    "INSERT INTO panel_messages(id,panel_agent_id,context,role,text,created) VALUES('pm1','pa1','private','user','历史私聊',?)",
+    NOW,
+  );
+  store.run(
+    "INSERT INTO outbox(id,conversation_id,payload,accepted,error) VALUES('ob1','c1','{}',NULL,NULL)",
+  );
+  store.db.exec(`
+    DROP TABLE IF EXISTS dispatch_settings;
+    DROP INDEX IF EXISTS tool_approvals_conversation;
+    DROP INDEX IF EXISTS tool_approvals_group;
+    DROP INDEX IF EXISTS tool_approvals_turn;
+    DROP TABLE IF EXISTS tool_approvals;
+    ALTER TABLE outbox DROP COLUMN edit_hold_until;
+    ALTER TABLE messages DROP COLUMN withdrawn;
+    ALTER TABLE panel_messages DROP COLUMN withdrawn;
+    ALTER TABLE groups DROP COLUMN approval_mode;
+    ALTER TABLE members DROP COLUMN approval_mode;
+    ALTER TABLE panel_agents DROP COLUMN approval_mode;
+  `);
+  store.setSchemaVersion(28);
+  store.close();
+
+  store = new Store(directory);
+  try {
+    assert.equal(SCHEMA_VERSION, 29);
+    assert.equal(store.schemaVersion(), 29);
+
+    assert.equal(store.get("SELECT approval_mode FROM groups WHERE id='g1'").approval_mode, 'auto');
+    assert.equal(store.get("SELECT approval_mode FROM members WHERE id='m1'").approval_mode, null);
+    assert.equal(store.get("SELECT approval_mode FROM panel_agents WHERE id='pa1'").approval_mode, 'auto');
+    assert.equal(store.get("SELECT withdrawn FROM messages WHERE id='msg1'").withdrawn, null);
+    assert.equal(store.get("SELECT withdrawn FROM panel_messages WHERE id='pm1'").withdrawn, null);
+    assert.equal(store.get("SELECT edit_hold_until FROM outbox WHERE id='ob1'").edit_hold_until, null);
+
+    // dispatch_settings 默认与 CHECK 约束。
+    assert.deepEqual(settings.dispatchSettings(store), { defaultSendMode: 'queue', updated: null });
+    assert.equal(settings.updateDispatchSettings(store, { defaultSendMode: 'interrupt' }).defaultSendMode, 'interrupt');
+    assert.throws(
+      () => store.run("UPDATE dispatch_settings SET default_send_mode='invalid' WHERE singleton=1"),
+      /CHECK/,
+    );
+    assert.throws(
+      () => store.run("UPDATE groups SET approval_mode='invalid' WHERE id='g1'"),
+      /CHECK/,
+    );
+    assert.throws(
+      () => store.run("INSERT INTO tool_approvals(id,conversation_id,turn_id,call_id,host,tool_kind,tool_name,summary,detail,created) VALUES('a1','c1','t1','call1','codex','read','cat','s','{}',?)", NOW),
+      /CHECK/,
+    );
+
+    const fresh = new Store(freshDirectory);
+    try {
+      const normalize = sql => sql.replace(/\s+/g, ' ').trim();
+      for (const table of ['dispatch_settings', 'tool_approvals', 'groups', 'members', 'panel_agents', 'messages', 'panel_messages', 'outbox']) {
+        assert.equal(
+          normalize(store.get("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", table).sql),
+          normalize(fresh.get("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", table).sql),
+          `${table} 的迁移 DDL 与新库直建不一致`,
+        );
+      }
+      for (const idx of ['tool_approvals_conversation', 'tool_approvals_group', 'tool_approvals_turn']) {
+        assert.equal(
+          normalize(store.get("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", idx).sql),
+          normalize(fresh.get("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", idx).sql),
+          `${idx} 索引与新库直建不一致`,
+        );
+      }
     } finally {
       fresh.close();
     }

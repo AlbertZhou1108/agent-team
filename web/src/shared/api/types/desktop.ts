@@ -8,6 +8,10 @@ export interface HostStatus {
   reason?: string;
   installing?: boolean;
   installation?: { phase: 'checking' | 'installing' | 'verifying' | 'completed' | 'failed'; reason?: string };
+  capabilities?: {
+    toolApprovalSupported: boolean;
+    toolApprovalReason: string | null;
+  };
 }
 
 /** 桌面应用集成的用户可见结论:一行一个应用,诊断细节按检查项展开。 */

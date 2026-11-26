@@ -9,6 +9,7 @@ import * as settingsAgg from './aggregates/settings.mjs';
 import * as readState from './aggregates/read-state.mjs';
 import * as panelAgg from './aggregates/panel.mjs';
 import { normalizeMemberPolicyPatch } from './hosts/capability-routing.mjs';
+import { normalizeApprovalMode } from './core/approval-decisions.mjs';
 import { normalizeWorkflowTemplateId } from './hosts/workflow-templates.mjs';
 import {
   assertWorktreeMemberEligible,
@@ -42,11 +43,13 @@ function memberPolicyFields(groupPolicy, person) {
     policyCeiling: person.policyCeiling,
     allowShell: person.allowShell,
     allowBrowser: person.allowBrowser,
+    approvalMode: person.approvalMode,
   });
   return {
     policyCeiling: patch.policyCeiling ?? null,
     allowShell: patch.allowShell === undefined ? null : patch.allowShell,
     allowBrowser: patch.allowBrowser ?? false,
+    approvalMode: patch.approvalMode ?? null,
   };
 }
 
@@ -490,11 +493,13 @@ export class GroupLifecycle {
   }
   // its user, or a confirmed group_create tool call) supplies the people and an
   // optional charter. No contract negotiation or confirmation protocol.
-  createGroup({ name, workspace, lead, members = [], panelAgentId, charter, policy, allowShell, workflowTemplate, operationId }) {
+  createGroup({ name, workspace, lead, members = [], panelAgentId, charter, policy, allowShell, approvalMode, workflowTemplate, operationId }) {
     if (operationId !== undefined && (typeof operationId !== 'string' || !/^[\w-]{1,128}$/.test(operationId))) throw new Error('请求编号无效');
     const normalizedTemplate = normalizeWorkflowTemplateId(workflowTemplate);
+    const normalizedApprovalMode = approvalMode === undefined ? 'auto' : normalizeApprovalMode(approvalMode);
     const creationPayload = JSON.stringify({
       name, workspace, lead, members, panelAgentId, charter, policy, allowShell,
+      ...(normalizedApprovalMode !== 'auto' ? { approvalMode: normalizedApprovalMode } : {}),
       ...(normalizedTemplate ? { workflowTemplate: normalizedTemplate } : {}),
     });
     if (operationId) {
@@ -552,6 +557,7 @@ export class GroupLifecycle {
           policy: groupPolicy,
           allowShell: allowShell === undefined ? 1 : allowShell ? 1 : 0,
           workflowTemplate: normalizedTemplate,
+          approvalMode: normalizedApprovalMode,
         });
         for (const person of provisioned.members) {
           teamsAgg.insertMember(this.bus.store, {
@@ -564,6 +570,7 @@ export class GroupLifecycle {
             policyCeiling: person.policyCeiling,
             allowShell: person.allowShell,
             allowBrowser: person.allowBrowser,
+            approvalMode: person.approvalMode,
             workspaceMode: person.workspaceMode,
             worktreePath: person.worktreePath,
             worktreeBranch: person.worktreeBranch,
@@ -724,6 +731,7 @@ export class GroupLifecycle {
       teamsAgg.deleteWorktreeCheckpointsForMember(this.bus.store, group.id, member.id);
       conversationsAgg.clearSessionsForMember(this.bus.store, member.id);
     });
+    this.bus.toolApprovals?.clearSessionAllowlistForMember(member.id);
     deleteCheckpointRefsByPrefix(group.workspace, memberCheckpointRefPrefix(group.id, member.id));
     this.bus.notify(group.id, member.id, `已清理成员 worktree（分支 ${member.worktree_branch}），后续回合切回共享主工作区`);
     return { memberId: member.id, memberName: member.name, ...result };
@@ -860,6 +868,9 @@ export class GroupLifecycle {
         teamsAgg.setMemberPendingRollbackNotice(this.bus.store, member.id, notice);
       }
     });
+    if (resetSession) {
+      this.bus.toolApprovals?.clearSessionAllowlistForMember(member.id);
+    }
     this.bus.notify(
       group.id,
       member.id,
@@ -930,6 +941,7 @@ export class GroupLifecycle {
         ? (member.allow_shell === null || member.allow_shell === undefined ? null : member.allow_shell === 1)
         : patch.allowShell,
       allowBrowser: patch.allowBrowser === undefined ? member.allow_browser === 1 : patch.allowBrowser,
+      approvalMode: patch.approvalMode === undefined ? (member.approval_mode ?? null) : patch.approvalMode,
     };
     // 越级判断按最终值做:即使本次只改 allowBrowser,也不能让既有越级上限继续存在。
     const normalized = normalizeMemberPolicyPatch(group.policy, resolved);
@@ -940,6 +952,7 @@ export class GroupLifecycle {
       policyCeiling: normalized.policyCeiling,
       allowShell: normalized.allowShell,
       allowBrowser: normalized.allowBrowser,
+      approvalMode: normalized.approvalMode ?? null,
     });
     const updated = this.bus.store.member(member.id);
     const policy = await this.bus.capabilities.executionPolicyFor(group, updated, { persist: true });
@@ -959,8 +972,16 @@ export class GroupLifecycle {
         this.bus.notify(group.id, member.id,
           `执行能力已更新为 ${policy.effective}（${policy.capabilities.join(', ') || '无项目能力'}）${policy.reason ? `：${policy.reason}` : ''}`);
       }
+      this.bus.toolApprovals?.clearSessionAllowlistForMember(member.id);
     }
     return this.bus.store.member(member.id);
+  }
+  updateGroupApprovalMode(groupId, approvalMode) {
+    const group = this.bus.store.group(groupId);
+    if (group.state === 'archived') throw new Error('团队已归档，请在设置中恢复后访问');
+    const normalized = normalizeApprovalMode(approvalMode);
+    teamsAgg.updateGroupApprovalMode(this.bus.store, groupId, normalized);
+    return this.bus.store.group(groupId);
   }
   async removeMember(groupId, memberId) {
     const group = this.bus.store.group(groupId);

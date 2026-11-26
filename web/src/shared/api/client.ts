@@ -6,6 +6,8 @@ import type {
   DesktopInstallResult,
   DesktopVerifyResult,
   AttachmentSettings,
+  DispatchSendMode,
+  DispatchSettings,
   HostStatus,
   UploadedAttachment,
   Group,
@@ -27,6 +29,9 @@ import type {
   Overview,
   PanelAccess,
   PanelAgentState,
+  PanelMessage,
+  PendingDirective,
+  PendingQueueResponse,
   Snapshot,
   WorkflowTemplate,
   MemberWorktreeStatus,
@@ -44,6 +49,8 @@ import type {
   TelemetryMembersResponse,
   TelemetryManagerConversationResponse,
   ThemePackRecord,
+  ToolApprovalDecision,
+  ToolApprovalQueueItem,
   TurnTrace,
   TurnSummariesResponse,
 } from './raw-types';
@@ -63,11 +70,24 @@ function parseThemePackRecord(record: ThemePackRecord): UserThemePack | null {
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
   constructor(status: number, message: string) {
-    super(message);
+    let parsedMessage = message;
+    let parsedCode: string | undefined;
+    try {
+      const payload = JSON.parse(message) as { error?: unknown; code?: unknown };
+      if (payload && typeof payload === 'object') {
+        if (typeof payload.error === 'string' && payload.error) parsedMessage = payload.error;
+        if (typeof payload.code === 'string' && payload.code) parsedCode = payload.code;
+      }
+    } catch {
+      // 非 JSON 错误体保留原样。
+    }
+    super(parsedMessage);
     this.name = 'ApiError';
     this.status = status;
+    this.code = parsedCode;
   }
 }
 
@@ -104,8 +124,8 @@ async function mutate<T>(path: string, body: unknown, signal?: AbortSignal): Pro
   return jsonRequest<T>(path, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, signal);
 }
 
-/** PATCH/DELETE 用:DELETE 没有请求体,不能复用 mutate 的固定 POST。 */
-async function mutateWith<T>(path: string, method: 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
+/** PATCH/PUT/DELETE 用:DELETE 没有请求体,不能复用 mutate 的固定 POST。 */
+async function mutateWith<T>(path: string, method: 'PUT' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
   return jsonRequest<T>(path, {
     method,
     headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -162,6 +182,7 @@ export interface MemberPolicyUpdate {
   policyCeiling?: string | null;
   allowShell?: boolean | null;
   allowBrowser?: boolean;
+  approvalMode?: 'auto' | 'ask' | null;
 }
 
 export const api = {
@@ -269,8 +290,35 @@ export const api = {
   teamDirectives(groupId: string, signal?: AbortSignal) {
     return request<TeamDirectiveReceipt[]>(`/api/teams/${encodeURIComponent(groupId)}/directives`, signal);
   },
-  sendTeamDirective(groupId: string, body: { text: string; operationId: string; controllerId: string }) {
+  sendTeamDirective(groupId: string, body: { text: string; operationId: string; controllerId: string; mode?: DispatchSendMode }) {
     return mutate<TeamDirectiveReceipt>(`/api/teams/${encodeURIComponent(groupId)}/directives`, body);
+  },
+  teamPendingDirective(groupId: string, signal?: AbortSignal) {
+    return request<{ pending: PendingDirective | null }>(`/api/teams/${encodeURIComponent(groupId)}/pending-directive`, signal);
+  },
+  holdTeamPendingDirective(groupId: string, body: { messageId?: string } = {}) {
+    return mutate<{ pending: PendingDirective | null }>(`/api/teams/${encodeURIComponent(groupId)}/pending-directive/hold`, body);
+  },
+  releaseTeamPendingDirectiveHold(groupId: string, body: { messageId?: string } = {}) {
+    return mutateWith<{ pending: PendingDirective | null }>(`/api/teams/${encodeURIComponent(groupId)}/pending-directive/hold`, 'DELETE', body);
+  },
+  editTeamPendingDirective(groupId: string, body: { text: string; messageId?: string }) {
+    return mutateWith<{ pending: PendingDirective | null; message: MessageRow }>(`/api/teams/${encodeURIComponent(groupId)}/pending-directive`, 'PATCH', body);
+  },
+  withdrawTeamPendingDirective(groupId: string, body: { messageId?: string } = {}) {
+    return mutateWith<{ withdrawn: boolean; messageId: string }>(`/api/teams/${encodeURIComponent(groupId)}/pending-directive`, 'DELETE', body);
+  },
+  interruptTeamPendingDirective(groupId: string, body: { messageId?: string } = {}) {
+    return mutate<{ interrupted: boolean; messageId: string; stopped: number }>(`/api/teams/${encodeURIComponent(groupId)}/pending-directive/interrupt`, body);
+  },
+  teamPendingQueue(groupId: string, signal?: AbortSignal) {
+    return request<PendingQueueResponse>(`/api/teams/${encodeURIComponent(groupId)}/pending-queue`, signal);
+  },
+  resolveToolApproval(id: string, decision: ToolApprovalDecision) {
+    return mutate<{ approval: ToolApprovalQueueItem }>(`/api/tool-approvals/${encodeURIComponent(id)}/resolve`, { decision });
+  },
+  updateGroupApprovalMode(groupId: string, approvalMode: 'auto' | 'ask') {
+    return mutateWith<Group>(`/api/teams/${encodeURIComponent(groupId)}/approval-mode`, 'PATCH', { approvalMode });
   },
   stopTeam(groupId: string, memberId?: string) {
     return mutate<{ groupId: string; memberId: string | null; stopped: number }>(
@@ -330,6 +378,12 @@ export const api = {
   updateAttachmentSettings(body: { maxFileBytes: number; maxFilesPerMessage: number; maxImagePixels: number }) {
     return mutate<AttachmentSettings>('/api/settings/attachments', body);
   },
+  dispatchSettings(signal?: AbortSignal) {
+    return request<DispatchSettings>('/api/settings/dispatch', signal);
+  },
+  updateDispatchSettings(body: { defaultSendMode: DispatchSendMode }) {
+    return mutateWith<DispatchSettings>('/api/settings/dispatch', 'PUT', body);
+  },
   // 附件路由返回稳定 {code,error};这里安全解析,前端只展示 error 文本。
   attachmentUrl(id: string) {
     return `/api/panel-agent/attachments/${encodeURIComponent(id)}`;
@@ -382,12 +436,34 @@ export const api = {
     return mutate<{ reply: unknown; result: unknown; activeTeamId?: string | null; message?: unknown }>('/api/panel-agent/messages', {
       text,
       activeTeamId: activeTeamId ?? null,
+      async: true,
       ...(options.clientMessageId ? { clientMessageId: options.clientMessageId } : {}),
       ...(options.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
     });
   },
   stopPanel() {
     return mutate<{ stopped: string[] }>('/api/panel-agent/stop', {});
+  },
+  panelPendingDirective(signal?: AbortSignal) {
+    return request<{ pending: PendingDirective | null }>('/api/panel-agent/pending-directive', signal);
+  },
+  holdPanelPendingDirective(body: { messageId?: string } = {}) {
+    return mutate<{ pending: PendingDirective | null }>('/api/panel-agent/pending-directive/hold', body);
+  },
+  releasePanelPendingDirectiveHold(body: { messageId?: string } = {}) {
+    return mutateWith<{ pending: PendingDirective | null }>('/api/panel-agent/pending-directive/hold', 'DELETE', body);
+  },
+  editPanelPendingDirective(body: { text: string; messageId?: string }) {
+    return mutateWith<{ pending: PendingDirective | null; message: PanelMessage }>('/api/panel-agent/pending-directive', 'PATCH', body);
+  },
+  withdrawPanelPendingDirective(body: { messageId?: string } = {}) {
+    return mutateWith<{ withdrawn: boolean; messageId: string }>('/api/panel-agent/pending-directive', 'DELETE', body);
+  },
+  interruptPanelPendingDirective(body: { messageId?: string } = {}) {
+    return mutate<{ interrupted: boolean; messageId: string; stopped: string[] }>('/api/panel-agent/pending-directive/interrupt', body);
+  },
+  panelPendingQueue(signal?: AbortSignal) {
+    return request<PendingQueueResponse>('/api/panel-agent/pending-queue', signal);
   },
   resetPanelSession() {
     return mutate<{ reset: boolean; sessionId: string; previousSession: string | null }>('/api/panel-agent/reset-session', {});

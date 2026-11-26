@@ -51,6 +51,13 @@ export class ToolDispatch {
     // 归属由会话行决定,不再依赖 id 前缀约定。
     if (this.bus.store.conversationById(endpointId)?.owner_kind === 'panel_agent') return this.bus.panelTool(endpointId, key, name, args, provenance);
     const endpoint = this.bus.store.authenticate(endpointId, key);
+    if (name === 'approval_request') {
+      return this.bus.toolApprovals.handleClaudePermissionPrompt({
+        endpointId: endpoint.id,
+        turnId: provenance.turnId,
+        args,
+      });
+    }
     const member = this.bus.store.member(endpoint.member_id);
     validateTool(member.role, name, args, endpoint.context);
     const { turnId, nativeCallId = null } = provenance;
@@ -206,6 +213,14 @@ export class ToolDispatch {
         messageId: message.id,
         kind: payload.kind,
         payload,
+      });
+      this.bus.eventSink.emitPendingQueueUpdate({
+        scope: 'team',
+        groupId,
+        conversationId: endpoint.id,
+        action: 'added',
+        id: interaction.id,
+        queueKind: 'interaction',
       });
       return { interaction: interaction.id, state: interaction.state };
     }

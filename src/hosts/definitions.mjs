@@ -63,6 +63,8 @@ const RAW_DEFINITIONS = new Map([
     factory: createCodexHost,
     capabilities: COMMON_CAPABILITIES,
     traits: CODEX_TRAITS,
+    approvalSupported: true,
+    approvalReason: null,
     telemetryCapabilities: codexCapabilities,
     // 桌面集成的会话身份通道:桌面 MCP 子进程能拿到 CODEX_THREAD_ID,
     // 激活连接可按线程解析出每会话独立的会话连接。
@@ -91,6 +93,8 @@ const RAW_DEFINITIONS = new Map([
     factory: createZcodeHost,
     capabilities: COMMON_CAPABILITIES,
     traits: ZCODE_TRAITS,
+    approvalSupported: false,
+    approvalReason: 'ZCode 当前依赖静态执行策略，不支持运行时逐次工具审批',
     telemetryCapabilities: zcodeCapabilities,
     // 桌面 MCP 子进程拿不到 ZCODE_SESSION_ID(与 DSH 同为 manual 通道),桌面
     // 会话经 bind-session 显式绑定;绑定前激活连接回落最近绑定或拒绝执行工具。
@@ -125,6 +129,8 @@ const RAW_DEFINITIONS = new Map([
     factory: createDshHost,
     capabilities: COMMON_CAPABILITIES,
     traits: DSH_TRAITS,
+    approvalSupported: false,
+    approvalReason: 'DSH 为无头单次 CLI 宿主，依赖静态执行策略，不支持运行时逐次工具审批',
     telemetryCapabilities: dshCapabilities,
     // 桌面 MCP 子进程拿不到 DSH_SESSION_ID(实测),桌面会话身份只能经
     // bind_client_session 显式绑定;绑定前激活连接拒绝执行工具。
@@ -150,6 +156,8 @@ const RAW_DEFINITIONS = new Map([
     factory: createClaudeHost,
     capabilities: COMMON_CAPABILITIES,
     traits: CLAUDE_TRAITS,
+    approvalSupported: true,
+    approvalReason: null,
     telemetryCapabilities: claudeCapabilities,
     // 桌面 MCP 子进程拿不到 CLAUDE_SESSION_ID(实测),也没有安全的同会话唤醒;
     // 桌面集成解析为应用级单连接并保持 Pull-only,限制如实展示(ADR 0011)。
@@ -166,6 +174,8 @@ const RAW_DEFINITIONS = new Map([
     // 没有 wake（无注入接口），`session.wake` 由驱动推导为 false。
     capabilities: WORKBUDDY_CAPABILITIES,
     traits: Object.freeze({}),
+    approvalSupported: false,
+    approvalReason: 'WorkBuddy 为外部桌面主控，不支持框架侧工具审批',
     skill: { mode: 'copy', dir: home => join(home ?? homedir(), '.workbuddy', 'skills', 'agent-team') },
   }],
 ]);

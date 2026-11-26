@@ -12,6 +12,8 @@ import type { ComposerAttachment } from '@/components/ai-elements/MessageCompose
 const props = defineProps<{
   agent: PanelAgent;
   sending: boolean;
+  running?: boolean;
+  queueLocked?: boolean;
   stopping: boolean;
   hosts: AvailableHost[];
   catalogLoading: boolean;
@@ -32,7 +34,13 @@ const emit = defineEmits<{
 </script>
 <template>
   <!-- 运行中的停止入口由发送按钮承担,面板这里只提供配置类控件。 -->
-  <MessageComposer v-model="draft" :sending="sending" :stoppable="true" :stopping="stopping"
+  <MessageComposer
+    v-model="draft"
+    :sending="sending"
+    :running="Boolean(running)"
+    :queue-locked="Boolean(queueLocked)"
+    :stoppable="true"
+    :stopping="stopping"
     label="Panel Agent 消息"
     placeholder="询问团队状态，或让 Panel Agent 准备一个新团队…"
     :attachments="props.attachments"
@@ -40,10 +48,10 @@ const emit = defineEmits<{
     @submit="emit('submit')" @stop="emit('stop')">
     <template #controls>
       <PanelAgentModelSelector v-model:form="form" :hosts="hosts" size="sm"
-        :disabled="sending || catalogLoading || modelSaving" @change="emit('updateModel', $event)" />
+        :disabled="sending || Boolean(running) || catalogLoading || modelSaving" @change="emit('updateModel', $event)" />
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
-          <InputGroupButton size="sm" variant="ghost" :disabled="sending || modelSaving"
+          <InputGroupButton size="sm" variant="ghost" :disabled="sending || Boolean(running) || modelSaving"
             :aria-label="`访问级别：${panelAccessOption(agent.access).label}`"
             :title="`访问级别：${panelAccessOption(agent.access).label}`">
             <ShieldCheck />{{ panelAccessOption(agent.access).label }}
@@ -61,7 +69,7 @@ const emit = defineEmits<{
           <p v-if="!agent.workspace" class="max-w-64 px-2 py-1 text-xs text-muted-foreground">设置私人工作区后可启用写入权限。</p>
         </DropdownMenuContent>
       </DropdownMenu>
-      <InputGroupButton size="icon-sm" variant="ghost" :disabled="sending || modelSaving"
+      <InputGroupButton size="icon-sm" variant="ghost" :disabled="sending || Boolean(running) || modelSaving"
         aria-label="Panel Agent 设置" title="Panel Agent 设置" @click="emit('edit')"><Settings2 /></InputGroupButton>
     </template>
   </MessageComposer>

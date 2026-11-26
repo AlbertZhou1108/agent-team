@@ -24,6 +24,8 @@ export interface Group {
   policy?: string | null;
   /** 群级是否允许执行命令(1/0);仅作群上限,成员级还可再收敛。 */
   allow_shell?: number | null;
+  /** 群级高危操作审批模式：auto（自动放行，默认）或 ask（需人工审批）。 */
+  approval_mode?: 'auto' | 'ask' | null;
   /** 团队说明文本（可选）。 */
   charter?: string | null;
   /** 研发工作流引导模板 ID（可选，仅提示与预设，无状态机）。 */
@@ -49,6 +51,8 @@ export interface Member {
   allow_browser?: number;
   /** 成员工作区隔离模式：inherit 共享群主工作区，worktree 为受管独立工作树。 */
   workspace_mode?: 'inherit' | 'worktree';
+  /** 成员级高危操作审批模式：auto | ask | null（继承群）。 */
+  approval_mode?: 'auto' | 'ask' | null;
   /** 受管 git worktree 路径（仅 worktree 模式有效）。 */
   worktree_path?: string | null;
   /** 受管 git worktree 分支名（仅 worktree 模式有效）。 */
@@ -234,6 +238,12 @@ export interface CapabilityCard {
   modelSummary: CapabilityModelSummary;
   effectivePolicy: CapabilityEffectivePolicy;
   effectiveCapabilities: CapabilityEffectiveCapabilities;
+  approval?: {
+    mode: 'auto' | 'ask';
+    requested: 'auto' | 'ask' | null;
+    supported: boolean;
+    reason: string | null;
+  };
   controller?: { kind: string; id: string; name: string | null };
 }
 
@@ -606,3 +616,59 @@ export interface TeamDirectiveReceipt {
 
 export type RuntimeEndpoint = { id: string; group_id: string; member_id: string };
 export type GroupDetail = Group & { controller: PanelTeamView['controller'] };
+
+export interface PendingDirective {
+  scope: 'team' | 'panel-private';
+  groupId: string | null;
+  conversationId: string;
+  outboxId: string;
+  messageId: string;
+  seq: number;
+  text: string;
+  created: string;
+  editHoldUntil: string | null;
+  isEditing: boolean;
+  error: string | null;
+}
+
+export type ToolApprovalDecision = 'allow_once' | 'allow_session' | 'deny';
+
+export interface ToolApprovalQueueItem {
+  id: string;
+  kind: 'tool_approval';
+  queueKind: 'tool_approval';
+  groupId: string | null;
+  memberId: string | null;
+  panelAgentId: string | null;
+  actorName: string;
+  conversationId: string;
+  turnId: string;
+  callId: string;
+  host: string;
+  toolKind: 'shell' | 'file_write' | 'read' | string;
+  toolName: string;
+  summary: string;
+  detail: {
+    command?: string | null;
+    filePath?: string | null;
+    diff?: string | null;
+    input?: Record<string, unknown>;
+    reason?: string | null;
+    allowSessionEligible?: boolean;
+    allowSessionPrefix?: string | null;
+    [key: string]: unknown;
+  };
+  state: 'pending' | 'approved_once' | 'approved_session' | 'denied' | 'cancelled';
+  reason: string | null;
+  created: string;
+  resolved: string | null;
+}
+
+export type PendingQueueItem =
+  | (Interaction & { queueKind: 'interaction' })
+  | ToolApprovalQueueItem;
+
+export interface PendingQueueResponse {
+  count: number;
+  items: PendingQueueItem[];
+}

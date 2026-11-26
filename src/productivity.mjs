@@ -26,7 +26,7 @@ export function searchWorkspace(bus, params) {
     FROM messages m JOIN groups g ON g.id=m.group_id LEFT JOIN members s ON s.id=m.sender
     LEFT JOIN panel_agents pa ON pa.id=m.sender
     LEFT JOIN external_principals ep ON ep.id=m.sender
-    WHERE (g.state IS NULL OR g.state!='archived') AND m.text LIKE ? ESCAPE '\\'
+    WHERE (g.state IS NULL OR g.state!='archived') AND m.withdrawn IS NULL AND m.text LIKE ? ESCAPE '\\'
     AND (? IS NULL OR m.group_id=?) AND (? IS NULL OR m.sender=? OR m.recipient=?)
     AND (? IS NULL OR m.created>=?) AND (? IS NULL OR m.created<?)
     ORDER BY m.seq DESC LIMIT 40`,
@@ -52,7 +52,7 @@ export function searchWorkspace(bus, params) {
       : bus.store
           .all(
             `SELECT id,seq,text,created,role AS senderName FROM panel_messages
-    WHERE context='private' AND text LIKE ? ESCAPE '\\' AND (? IS NULL OR created>=?) AND (? IS NULL OR created<?)
+    WHERE context='private' AND withdrawn IS NULL AND text LIKE ? ESCAPE '\\' AND (? IS NULL OR created>=?) AND (? IS NULL OR created<?)
     ORDER BY seq DESC LIMIT 20`,
             pattern,
             from,
@@ -158,9 +158,9 @@ export function homeWorkbench(bus, { waitingThresholdMs = 5 * 60 * 1000, now = D
       LEFT JOIN members mem ON mem.id=m.recipient
       LEFT JOIN panel_agents pa ON pa.id=m.recipient
       LEFT JOIN external_principals ep ON ep.id=m.recipient
-      WHERE m.sender='user' AND m.kind='send' AND m.reply_to IS NULL
+      WHERE m.sender='user' AND m.kind='send' AND m.withdrawn IS NULL AND m.reply_to IS NULL
         AND (g.state IS NULL OR g.state!='archived')
-        AND NOT EXISTS(SELECT 1 FROM messages reply WHERE reply.reply_to=m.id)
+        AND NOT EXISTS(SELECT 1 FROM messages reply WHERE reply.reply_to=m.id AND reply.withdrawn IS NULL)
         AND NOT EXISTS(SELECT 1 FROM workbench_dismissals d WHERE d.category='waiting:user' AND d.item_id=m.id)
       ORDER BY m.created ASC LIMIT 50`)
     .filter((row) => now - Date.parse(row.created) >= waitingThresholdMs)
@@ -184,9 +184,9 @@ export function homeWorkbench(bus, { waitingThresholdMs = 5 * 60 * 1000, now = D
       LEFT JOIN members rm ON rm.id=m.recipient
       LEFT JOIN panel_agents rp ON rp.id=m.recipient
       LEFT JOIN external_principals rep ON rep.id=m.recipient
-      WHERE m.sender!='user' AND m.kind='send' AND m.expects_reply=1
+      WHERE m.sender!='user' AND m.kind='send' AND m.withdrawn IS NULL AND m.expects_reply=1
         AND (g.state IS NULL OR g.state!='archived')
-        AND NOT EXISTS(SELECT 1 FROM messages reply WHERE reply.reply_to=m.id)
+        AND NOT EXISTS(SELECT 1 FROM messages reply WHERE reply.reply_to=m.id AND reply.withdrawn IS NULL)
         AND NOT EXISTS(SELECT 1 FROM workbench_dismissals d WHERE d.category='waiting:agent' AND d.item_id=m.id)
       ORDER BY m.created ASC LIMIT 50`)
     .filter((row) => now - Date.parse(row.created) >= waitingThresholdMs)
@@ -298,13 +298,13 @@ export function dismissWorkbench(bus, items) {
     ['activity:recent', new Set(homeWorkbench(bus).recent.map(row => row.id))],
     ['interaction', new Set(store.all("SELECT id FROM interactions WHERE state='pending'").map(row => row.id))],
     ['waiting:user', new Set(store.all(`SELECT m.id FROM messages m JOIN groups g ON g.id=m.group_id
-      WHERE m.sender='user' AND m.kind='send' AND m.reply_to IS NULL
+      WHERE m.sender='user' AND m.kind='send' AND m.withdrawn IS NULL AND m.reply_to IS NULL
         AND (g.state IS NULL OR g.state!='archived')
-        AND NOT EXISTS(SELECT 1 FROM messages reply WHERE reply.reply_to=m.id)`).map(row => row.id))],
+        AND NOT EXISTS(SELECT 1 FROM messages reply WHERE reply.reply_to=m.id AND reply.withdrawn IS NULL)`).map(row => row.id))],
     ['waiting:agent', new Set(store.all(`SELECT m.id FROM messages m JOIN groups g ON g.id=m.group_id
-      WHERE m.sender!='user' AND m.kind='send' AND m.expects_reply=1
+      WHERE m.sender!='user' AND m.kind='send' AND m.withdrawn IS NULL AND m.expects_reply=1
         AND (g.state IS NULL OR g.state!='archived')
-        AND NOT EXISTS(SELECT 1 FROM messages reply WHERE reply.reply_to=m.id)`).map(row => row.id))],
+        AND NOT EXISTS(SELECT 1 FROM messages reply WHERE reply.reply_to=m.id AND reply.withdrawn IS NULL)`).map(row => row.id))],
     // 团队来源通知:只把 panel_updates 从侧栏列表里藏起来,投递台账不动。
     ['panel:update', new Set(store.all('SELECT id FROM panel_updates').map(row => row.id))],
   ]);

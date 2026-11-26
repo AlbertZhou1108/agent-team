@@ -14,13 +14,13 @@ import ConversationPanel from '@/components/ai-elements/ConversationPanel.vue';
 import ConversationOutline from './ConversationOutline.vue';
 import MessageTrace from '@/components/ai-elements/MessageTrace.vue';
 import RunStatusCard from '@/components/ai-elements/RunStatusCard.vue';
-import type { Interaction, TeamDirectiveReceipt } from '@/shared/api/raw-types';
+import type { PendingDirective, TeamDirectiveReceipt } from '@/shared/api/raw-types';
 import MessageReceipt from './MessageReceipt.vue';
+import PendingDirectiveActions from './PendingDirectiveActions.vue';
 import DeliveryFailureDialog from './DeliveryFailureDialog.vue';
 import type { StreamView } from './adapters';
 import { buildMessageGroups, isSystemStack } from './message-groups';
 import { Button } from '@/components/ui/button';
-import InteractionCard from './InteractionCard.vue';
 import StreamingMessages from './StreamingMessages.vue';
 
 const props = withDefaults(
@@ -29,6 +29,10 @@ const props = withDefaults(
     streamSource: undefined,
     directives: () => [],
     interactions: () => [],
+    pendingDirective: null,
+    editingMessageId: null,
+    editDraft: '',
+    directiveBusy: false,
     title: undefined,
     hosts: () => ({}),
     groupNames: () => ({}),
@@ -48,6 +52,12 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   loadMore: [];
+  'update:editDraft': [value: string];
+  'start-edit': [directive: PendingDirective];
+  'cancel-edit': [];
+  'save-edit': [];
+  'withdraw-directive': [messageId: string];
+  'interrupt-directive': [messageId: string];
 }>();
 
 const ui = useUiStore();
@@ -113,9 +123,6 @@ const cardAnchorIds = computed(() => {
   return ids;
 });
 const isCardAnchor = (message: { id: string }) => cardAnchorIds.value.has(message.id);
-/** 卡片本体上位时用消息补回「谁 · 什么时候」;有气泡时由气泡承担。 */
-const anchorOf = (message: { id: string; senderName: string; createdAt: string }) =>
-  isCardAnchor(message) ? { senderName: message.senderName, createdAt: message.createdAt } : undefined;
 
 const renderedMessages = computed(() =>
   filtered.value.length > renderedLimit.value
@@ -139,6 +146,25 @@ const renderGroups = computed(() =>
   })),
 );
 const receipts = computed(() => Object.fromEntries((props.directives ?? []).map(r => [r.messageId, r])));
+function receiptFor(messageId: string): TeamDirectiveReceipt | null {
+  const existing = receipts.value[messageId];
+  if (existing) return existing;
+  if (props.pendingDirective?.messageId === messageId) {
+    return {
+      operationId: props.pendingDirective.outboxId,
+      messageId: props.pendingDirective.messageId,
+      seq: props.pendingDirective.seq,
+      recipient: '',
+      created: props.pendingDirective.created,
+      status: 'queued',
+      error: props.pendingDirective.error,
+    };
+  }
+  return null;
+}
+function isPendingBubble(messageId: string): boolean {
+  return props.pendingDirective?.messageId === messageId;
+}
 // 投递详情只留一个弹窗实例：回执标签散落在消息流里，各自挂一个 Dialog 太重。
 const activeReceipt = ref<TeamDirectiveReceipt | null>(null);
 const receiptOpen = ref(false);
@@ -160,14 +186,6 @@ const traceCandidates = computed(() => {
     ids.add(message.id);
   }
   return ids;
-});
-const messageInteractions = computed(() => {
-  const map: Record<string, Interaction[]> = {};
-  for (const item of props.interactions ?? []) {
-    if (!item.message_id) continue;
-    (map[item.message_id] ??= []).push(item);
-  }
-  return map;
 });
 const HIGHLIGHT_DURATION_MS = 850;
 const SCROLL_START_GRACE_MS = 120;
@@ -351,7 +369,7 @@ const messageIds = computed(() => {
       </div>
     </template>
     <template #bar-top><slot name="bar-top" /></template>
-    <!-- 运行状态与输入区共用底栏，始终位于输入框上方。 -->
+    <!-- 运行状态、统一待处理抽屉与输入区共用底栏，始终位于输入框上方。 -->
     <template #bar-bottom>
       <RunStatusCard
         :source="readStreamViews"
@@ -362,6 +380,7 @@ const messageIds = computed(() => {
         @select="selectedRunKey = $event"
         @jump-message="jumpToMessage"
       />
+      <slot name="drawer" />
       <slot name="bar-bottom" />
     </template>
     <!-- 会话大纲挂在滚动区之上的浮层里:只跟视口位置走,不随内容滚走。 -->
@@ -408,6 +427,12 @@ const messageIds = computed(() => {
             :message="message"
             :fanout-recipients="group.messages.map(item => item.recipientName)"
             :markdown="markdown"
+            :editing="editingMessageId === message.id"
+            :edit-draft="editDraft"
+            :edit-busy="directiveBusy"
+            @update:edit-draft="emit('update:editDraft', $event)"
+            @save-edit="emit('save-edit')"
+            @cancel-edit="emit('cancel-edit')"
           >
             <template
               v-if="traceable && group.messages.some(item => traceCandidates.has(item.id))"
@@ -443,11 +468,22 @@ const messageIds = computed(() => {
                 </template>
               </div>
             </template>
-            <template v-if="receipts[message.id]" #below>
+            <template v-if="receiptFor(message.id)" #status-left>
               <MessageReceipt
-                :receipt="receipts[message.id]!"
-                :align="message.senderIsUser ? 'end' : 'start'"
+                :receipt="receiptFor(message.id)!"
+                :editing="editingMessageId === message.id"
                 @open="openReceipt"
+              />
+            </template>
+            <template v-if="isPendingBubble(message.id)" #below-actions>
+              <PendingDirectiveActions
+                :editing="editingMessageId === message.id"
+                :busy="directiveBusy"
+                @cancel-edit="emit('cancel-edit')"
+                @save-edit="emit('save-edit')"
+                @interrupt="emit('interrupt-directive', message.id)"
+                @start-edit="emit('start-edit', pendingDirective!)"
+                @withdraw="emit('withdraw-directive', message.id)"
               />
             </template>
             <template v-if="$slots.footer" #footer="{ message: footerMessage }">
@@ -459,18 +495,6 @@ const messageIds = computed(() => {
             class="sr-only"
             aria-hidden="true"
           >{{ message.senderName }} → {{ message.recipientName }}：{{ message.text }}</p>
-          <InteractionCard
-            v-for="interaction in messageInteractions[message.id] ?? []"
-            :key="interaction.id"
-            :interaction="interaction"
-            class="mt-2"
-          />
-          <MessageReceipt
-            v-if="index > 0 && receipts[message.id]"
-            :receipt="receipts[message.id]!"
-            :align="message.senderIsUser ? 'end' : 'start'"
-            @open="openReceipt"
-          />
         </div>
       </template>
       <template v-else>
@@ -481,8 +505,19 @@ const messageIds = computed(() => {
           :key="message.id"
           :data-message-id="message.id"
         >
-          <!-- 卡片锚点:正文与卡片重复,只保留卡片本体。 -->
-          <AgentMessage v-if="!isCardAnchor(message)" :message="message" :compact="index > 0" :markdown="markdown">
+          <!-- 卡片锚点:正文与卡片重复,由抽屉承担交互，主消息流不重复渲染卡片本体。 -->
+          <AgentMessage
+            v-if="!isCardAnchor(message)"
+            :message="message"
+            :compact="index > 0"
+            :markdown="markdown"
+            :editing="editingMessageId === message.id"
+            :edit-draft="editDraft"
+            :edit-busy="directiveBusy"
+            @update:edit-draft="emit('update:editDraft', $event)"
+            @save-edit="emit('save-edit')"
+            @cancel-edit="emit('cancel-edit')"
+          >
             <template v-if="traceable && traceCandidates.has(message.id)" #above>
               <div class="inline-trace-wrap" :class="message.senderIsUser && 'inline-trace-wrap--end'">
                 <button
@@ -509,30 +544,28 @@ const messageIds = computed(() => {
                 />
               </div>
             </template>
-            <template v-if="receipts[message.id]" #below>
+            <template v-if="receiptFor(message.id)" #status-left>
               <MessageReceipt
-                :receipt="receipts[message.id]!"
-                :align="message.senderIsUser ? 'end' : 'start'"
+                :receipt="receiptFor(message.id)!"
+                :editing="editingMessageId === message.id"
                 @open="openReceipt"
+              />
+            </template>
+            <template v-if="isPendingBubble(message.id)" #below-actions>
+              <PendingDirectiveActions
+                :editing="editingMessageId === message.id"
+                :busy="directiveBusy"
+                @cancel-edit="emit('cancel-edit')"
+                @save-edit="emit('save-edit')"
+                @interrupt="emit('interrupt-directive', message.id)"
+                @start-edit="emit('start-edit', pendingDirective!)"
+                @withdraw="emit('withdraw-directive', message.id)"
               />
             </template>
             <template v-if="$slots.footer" #footer="{ message: footerMessage }">
               <slot name="footer" :message="footerMessage" />
             </template>
           </AgentMessage>
-          <InteractionCard
-            v-for="interaction in messageInteractions[message.id] ?? []"
-            :key="interaction.id"
-            :interaction="interaction"
-            :anchor="anchorOf(message)"
-            class="mt-2"
-          />
-          <MessageReceipt
-            v-if="isCardAnchor(message) && receipts[message.id]"
-            :receipt="receipts[message.id]!"
-            :align="message.senderIsUser ? 'end' : 'start'"
-            @open="openReceipt"
-          />
         </div>
       </template>
     </div>

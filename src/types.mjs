@@ -72,6 +72,7 @@
  * @property {StoreRef} store
  * @property {number} [panelBootSeq]
  * @property {(event: string, payload: object) => boolean} emit
+ * @property {import('./events/sink.mjs').EventSink} [eventSink]
  * @property {() => void} pump
  * @property {boolean} closing
  * @property {(id: string, answer: Record<string, any> | null | undefined) => Promise<unknown>} decideInteraction

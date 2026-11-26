@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, inject, nextTick } from 'vue';
+import { computed, inject, nextTick, ref, watch } from 'vue';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,8 +55,35 @@ const props = withDefaults(
     markdown?: boolean;
     /** 处于系统通知折叠堆栈内时按紧凑时间线行渲染，避免框套框。 */
     stacked?: boolean;
+    /** 处于排队就地编辑态时，气泡内部切换为纯净多行编辑框。 */
+    editing?: boolean;
+    editDraft?: string;
+    editBusy?: boolean;
   }>(),
-  { compact: false, fanoutRecipients: undefined, markdown: true, stacked: false },
+  { compact: false, fanoutRecipients: undefined, markdown: true, stacked: false, editing: false, editDraft: '', editBusy: false },
+);
+
+const emit = defineEmits<{
+  'update:editDraft': [value: string];
+  'save-edit': [];
+  'cancel-edit': [];
+}>();
+
+const editArea = ref<{ $el?: HTMLTextAreaElement } | null>(null);
+watch(
+  () => props.editing,
+  (active) => {
+    if (!active) return;
+    void nextTick(() => {
+      const el = editArea.value?.$el ?? (editArea.value as unknown as HTMLTextAreaElement | null);
+      if (el && typeof el.focus === 'function') {
+        el.focus();
+        const len = el.value?.length ?? 0;
+        el.setSelectionRange?.(len, len);
+      }
+    });
+  },
+  { immediate: true },
 );
 
 const references = inject(referenceContext, null);
@@ -239,92 +267,119 @@ const timeTitle = computed(() => formatAbsoluteTime(timestamp.value));
         "
       >
         <slot name="above" :message="message" />
-        <Bubble
-          :align="message.kind === 'send' && message.senderIsUser ? 'end' : 'start'"
-          :variant="
-            message.kind === 'note'
-              ? 'outline'
-              : message.senderIsUser || message.senderIsLead
-                ? 'secondary'
-                : 'ghost'
+        <div
+          :class="
+            cn(
+              'message-bubble-line',
+              message.kind === 'send' && message.senderIsUser && 'message-bubble-line--end',
+            )
           "
         >
-          <BubbleContent
-            :class="isAgentEditorial && 'editorial-agent-bubble'"
+          <div v-if="$slots['status-left']" class="message-status-left">
+            <slot name="status-left" :message="message" />
+          </div>
+          <Bubble
+            :align="message.kind === 'send' && message.senderIsUser ? 'end' : 'start'"
+            :class="editing && 'w-full max-w-md'"
+            :variant="
+              message.kind === 'note'
+                ? 'outline'
+                : message.senderIsUser || message.senderIsLead
+                  ? 'secondary'
+                  : 'ghost'
+            "
           >
-            <!-- 引用块:按钮自带 whitespace-nowrap/shrink-0,这里必须放开换行并允许收缩,
-                 否则长引用不换行,被气泡的 overflow-hidden 裁掉右边。 -->
-            <div v-if="quoted.items.length" class="flex min-w-0 flex-col gap-1 pb-2">
-              <Button
-                v-for="item in quoted.items"
-                :key="item.id"
-                variant="outline"
-                size="sm"
-                class="h-auto w-full min-w-0 shrink justify-start whitespace-normal"
-                @click="reveal(item.id)"
-              >
-                <span class="flex min-w-0 flex-col items-start gap-1">
-                  <span>{{ item.sender }} · #{{ item.seq }}</span>
-                  <span class="line-clamp-2 break-all text-left">{{ item.text }}</span>
-                </span>
-              </Button>
-            </div>
-            <div :class="cn('message-head', compact && 'message-head-compact')">
-              <span v-if="message.kind !== 'send'" class="message-icon">
-                <component :is="icon" />
-              </span>
-              <p v-if="!compact" class="min-w-0 flex-1 truncate text-xs">
-                <span class="message-sender font-medium" :style="{ color: identity }">{{
-                  message.senderName
-                }}</span>
-                <span class="message-route text-muted-foreground">
-                  →
-                  {{
-                    fanoutRecipients?.length
-                      ? `${fanoutRecipients.join('、')}（${fanoutRecipients.length} 位成员）`
-                      : message.recipientName
-                  }}</span
-                >
-              </p>
-              <p v-else class="min-w-0 flex-1" aria-hidden="true" />
-              <Badge v-if="message.kind !== 'send'" variant="outline">留言</Badge>
-              <time
-                :datetime="message.createdAt"
-                :title="timeTitle"
-                class="message-time text-xs text-muted-foreground tabular-nums"
-                >{{ time }}</time
-              >
-            </div>
-            <ExpandableText
-              v-if="message.text || !props.pending"
-              class="message-body text-sm leading-7"
-              :text="bodyText"
-              :lines="6"
-              :streaming="Boolean(pending)"
+            <BubbleContent
+              :class="[isAgentEditorial && 'editorial-agent-bubble', editing && 'w-full']"
             >
-              <MarkdownRenderer v-if="useMarkdown" :content="bodyText" :defer="Boolean(pending)" />
-              <span v-else-if="plainFileSegments" class="whitespace-pre-wrap wrap-anywhere">
-                <template v-for="(segment, index) in plainFileSegments" :key="index">
-                  <button
-                    v-if="segment.type === 'file'"
-                    type="button"
-                    class="inline-file-chip"
-                    :data-file-ref="segment.path"
-                    :title="`预览 ${segment.path}`"
-                    @click="filePreview?.open(segment.path)"
+              <!-- 引用块:按钮自带 whitespace-nowrap/shrink-0,这里必须放开换行并允许收缩,
+                   否则长引用不换行,被气泡的 overflow-hidden 裁掉右边。 -->
+              <div v-if="quoted.items.length" class="flex min-w-0 flex-col gap-1 pb-2">
+                <Button
+                  v-for="item in quoted.items"
+                  :key="item.id"
+                  variant="outline"
+                  size="sm"
+                  class="h-auto w-full min-w-0 shrink justify-start whitespace-normal"
+                  @click="reveal(item.id)"
+                >
+                  <span class="flex min-w-0 flex-col items-start gap-1">
+                    <span>{{ item.sender }} · #{{ item.seq }}</span>
+                    <span class="line-clamp-2 break-all text-left">{{ item.text }}</span>
+                  </span>
+                </Button>
+              </div>
+              <div :class="cn('message-head', compact && 'message-head-compact')">
+                <span v-if="message.kind !== 'send'" class="message-icon">
+                  <component :is="icon" />
+                </span>
+                <p v-if="!compact" class="min-w-0 flex-1 truncate text-xs">
+                  <span class="message-sender font-medium" :style="{ color: identity }">{{
+                    message.senderName
+                  }}</span>
+                  <span class="message-route text-muted-foreground">
+                    →
+                    {{
+                      fanoutRecipients?.length
+                        ? `${fanoutRecipients.join('、')}（${fanoutRecipients.length} 位成员）`
+                        : message.recipientName
+                    }}</span
                   >
-                    <FileText class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span>{{ segment.label }}</span>
-                  </button>
-                  <template v-else>{{ segment.text }}</template>
-                </template>
-              </span>
-            </ExpandableText>
-            <LoadingDots v-else class="text-muted-foreground" />
-            <MessageAttachments v-if="message.attachments?.length" :attachments="message.attachments" />
-            <slot name="footer" :message="message" />
-          </BubbleContent>
-        </Bubble>
+                </p>
+                <p v-else class="min-w-0 flex-1" aria-hidden="true" />
+                <Badge v-if="message.kind !== 'send'" variant="outline">留言</Badge>
+                <time
+                  :datetime="message.createdAt"
+                  :title="timeTitle"
+                  class="message-time text-xs text-muted-foreground tabular-nums"
+                  >{{ time }}</time
+                >
+              </div>
+              <Textarea
+                v-if="editing"
+                ref="editArea"
+                :model-value="editDraft"
+                :disabled="editBusy"
+                rows="3"
+                maxlength="48000"
+                aria-label="编辑排队指令"
+                class="min-h-16 w-full min-w-0 resize-none bg-background text-sm leading-6 focus-visible:ring-2 focus-visible:ring-ring"
+                @update:model-value="emit('update:editDraft', String($event))"
+                @keydown.escape.prevent="emit('cancel-edit')"
+                @keydown.meta.enter.prevent="emit('save-edit')"
+                @keydown.ctrl.enter.prevent="emit('save-edit')"
+              />
+              <ExpandableText
+                v-else-if="message.text || !props.pending"
+                class="message-body text-sm leading-7"
+                :text="bodyText"
+                :lines="6"
+                :streaming="Boolean(pending)"
+              >
+                <MarkdownRenderer v-if="useMarkdown" :content="bodyText" :defer="Boolean(pending)" />
+                <span v-else-if="plainFileSegments" class="whitespace-pre-wrap wrap-anywhere">
+                  <template v-for="(segment, index) in plainFileSegments" :key="index">
+                    <button
+                      v-if="segment.type === 'file'"
+                      type="button"
+                      class="inline-file-chip"
+                      :data-file-ref="segment.path"
+                      :title="`预览 ${segment.path}`"
+                      @click="filePreview?.open(segment.path)"
+                    >
+                      <FileText class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span>{{ segment.label }}</span>
+                    </button>
+                    <template v-else>{{ segment.text }}</template>
+                  </template>
+                </span>
+              </ExpandableText>
+              <LoadingDots v-else class="text-muted-foreground" />
+              <MessageAttachments v-if="message.attachments?.length" :attachments="message.attachments" />
+              <slot name="footer" :message="message" />
+            </BubbleContent>
+          </Bubble>
+        </div>
         <div
           :class="
             cn(
@@ -333,12 +388,13 @@ const timeTitle = computed(() => formatAbsoluteTime(timestamp.value));
             )
           "
         >
+          <slot name="below-actions" :message="message" />
           <DropdownMenu>
             <DropdownMenuTrigger as-child>
               <Button
                 variant="ghost"
                 size="icon-xs"
-                class="message-actions"
+                class="message-actions directive-icon-btn"
                 :aria-label="`消息 #${message.seq} 的操作`"
                 ><Ellipsis
               /></Button>

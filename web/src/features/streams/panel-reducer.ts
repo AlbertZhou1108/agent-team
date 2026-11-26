@@ -1,4 +1,4 @@
-import type { PanelStream } from '@/shared/api/raw-types';
+import type { PanelMessage, PanelStream, PendingDirective } from '@/shared/api/raw-types';
 
 /**
  * `/api/panel-agent/events` 的统一 reducer。
@@ -18,10 +18,19 @@ export type PanelStreamEvent = {
     | 'phase'
     | 'complete'
     | 'cancelled'
-    | 'error';
+    | 'error'
+    | 'directive-update'
+    | 'pending-queue-update';
   stream?: PanelStream;
   streams?: PanelStream[];
   delta?: string;
+  action?: string;
+  messageId?: string;
+  directive?: PendingDirective | null;
+  message?: PanelMessage;
+  id?: string;
+  queueKind?: string;
+  state?: string;
 };
 
 export type SummaryStreamState = {
@@ -161,6 +170,9 @@ export function reducePanelStream(
   state: PanelStreamState,
   event: PanelStreamEvent,
 ): PanelStreamState {
+  if (event.type === 'directive-update' || event.type === 'pending-queue-update') {
+    return state;
+  }
   const privateStream = reducePrivatePanelStream(state.private, event);
   const summary = reduceSummaryStream(state.summary, event);
   if (privateStream === state.private && summary === state.summary) return state;

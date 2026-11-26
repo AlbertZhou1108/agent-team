@@ -239,7 +239,10 @@ export function authenticate(control, bindingId, key, protocolVersion = CONTROL_
     row.controller_cwd = hostCwd;
     if (surfaceFollowsConversation(row.surface)) {
       for (const team of externalAgg.activeTeamsForBinding(control.bus.store, row.id)) {
-        externalAgg.requestControllerWorkspace(control.bus.store, { groupId: team.id, cwd: hostCwd });
+        const wsResult = externalAgg.requestControllerWorkspace(control.bus.store, { groupId: team.id, cwd: hostCwd });
+        if (wsResult?.state === 'applied') {
+          control.bus.toolApprovals?.clearSessionAllowlistForGroup(team.id);
+        }
       }
     }
   }

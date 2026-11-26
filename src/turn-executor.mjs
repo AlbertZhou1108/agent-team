@@ -67,6 +67,11 @@ export class TurnExecutor {
 
     const live = {
       endpoint: liveEndpoint,
+      host,
+      actor,
+      executorKind,
+      policy,
+      workspace,
       abort,
       turnId,
       done: null,
@@ -74,38 +79,44 @@ export class TurnExecutor {
       ...(activeTeamId ? { activeTeamId } : {}),
     };
     const { panel: panelInitial = null, team: teamInitial = null } = streamFactories(turnId);
-    const hasPanel = Boolean(panelInitial);
-    const hasTeam = Boolean(teamInitial);
     const handleToolDelta = createToolStream ? createToolStream(turnId) : null;
     const telemetryStarted = performance.now();
 
     bus.running.set(conversation.id, live);
-    if (hasPanel) {
-      bus.panelStreams.set(turnId, panelInitial);
-      bus.publishPanelStream({ type: 'start', stream: { ...panelInitial } });
-    }
-    if (hasTeam) {
-      bus.teamStreams.set(turnId, teamInitial);
-      bus.publishTeamStream({ type: 'start', stream: { ...teamInitial } });
-    }
-
-    // 本回合的流接收器:panel 流与 team 流形状不同、广播通道不同,但阶段/增量
-    // 管线完全一致——统一按接收器遍历,不再为三种组合各写一份镜像。
-    // 条目可能被 tool-streams 的消息流替换,每次都从映射表取当前对象。
-    const sinks = [
-      ...(hasPanel ? [{ streams: bus.panelStreams, publish: event => bus.publishPanelStream(event) }] : []),
-      ...(hasTeam ? [{ streams: bus.teamStreams, publish: event => bus.publishTeamStream(event) }] : []),
-    ];
+    const streamHandle = bus.eventSink.startTurnStreams(turnId, {
+      panel: panelInitial,
+      team: teamInitial,
+    });
 
     const setPhase = (phase, tool = null, publish = true) => {
-      for (const sink of sinks) {
-        const current = sink.streams.get(turnId);
-        if (current && (current.runPhase !== phase || current.tool !== tool)) {
-          current.runPhase = phase;
-          current.tool = tool;
-          current.updatedAt = new Date().toISOString();
-          if (publish) sink.publish({ type: 'phase', stream: { ...current } });
-        }
+      streamHandle.setPhase(phase, tool, publish);
+    };
+
+    const onApprovalRequest = async req => {
+      setPhase('approval', { name: req.toolName, toolKind: req.toolKind ?? null, groupId: phaseGroupId });
+      try {
+        return await bus.toolApprovals.requestApproval({
+          conversation: liveEndpoint,
+          actor,
+          groupId: conversation.group_id ?? null,
+          turnId,
+          callId: req.callId,
+          host: actor?.host ?? telemetry?.host ?? 'unknown',
+          toolName: req.toolName,
+          toolKind: req.toolKind ?? null,
+          summary: req.summary,
+          detail: req.detail ?? {},
+          command: req.command ?? null,
+          filePath: req.filePath ?? null,
+          filePaths: Array.isArray(req.filePaths) ? req.filePaths : null,
+          allowedRoots: workspace ? [workspace] : [],
+          approvalMode: policy?.approvalMode ?? 'auto',
+          approvalSupported: host?.approvalSupported === true,
+          signal: abort.signal,
+        });
+      } finally {
+        const nextPhase = streamHandle.settledPhase();
+        if (nextPhase) setPhase(nextPhase);
       }
     };
 
@@ -114,37 +125,23 @@ export class TurnExecutor {
       try {
         return await executeTool(turnId, name, args, metadata);
       } catch (error) {
-        bus.failToolMessageStream(turnId, name, args, error, metadata.nativeCallId ?? null);
+        bus.eventSink.failToolMessageStream(turnId, name, args, error, metadata.nativeCallId ?? null);
         throw error;
       } finally {
         // 工具结束后回到内容阶段:有正文即输出中,否则回到思考中。
-        const settled = sinks.map(sink => sink.streams.get(turnId)).find(Boolean);
-        if (settled) setPhase(settled.text ? 'writing' : 'thinking');
-      }
-    };
-
-    const appendDelta = (field, delta, type, metadata) => {
-      // 原有增量负载形状:text 增量只挖空 text,reasoning 增量挖空两者。
-      const blank = field === 'text' ? { text: '' } : { text: '', reasoning: '' };
-      for (const sink of sinks) {
-        const current = sink.streams.get(turnId);
-        if (!current || current[field].length + delta.length > 2_000_000) continue;
-        current[field] += delta;
-        current.runPhase = field === 'text' ? 'writing' : 'thinking';
-        current.tool = null;
-        current.updatedAt = new Date().toISOString();
-        sink.publish({ type, stream: { ...current, ...blank }, delta, metadata });
+        const nextPhase = streamHandle.settledPhase();
+        if (nextPhase) setPhase(nextPhase);
       }
     };
 
     const onTextDelta = (delta, metadata = {}) => {
       if (typeof delta !== 'string' || !delta) return;
-      appendDelta('text', delta, 'delta', metadata);
+      streamHandle.appendDelta('text', delta, 'delta', metadata);
     };
 
     const onReasoningDelta = (delta, metadata = {}) => {
       if (typeof delta !== 'string' || !delta) return;
-      appendDelta('reasoning', delta, 'reasoning-delta', metadata);
+      streamHandle.appendDelta('reasoning', delta, 'reasoning-delta', metadata);
     };
 
     // 宿主在回合真正入队(onAccepted)前上报的 session 先暂存,避免初始化中途失败
@@ -198,6 +195,7 @@ export class TurnExecutor {
           if (nativeTurnEvent) emit(turnId, { type: 'framework.native_turn', ref: String(ref) });
         },
         onTool,
+        onApprovalRequest,
         onSession: value => {
           pendingSession = value;
           if (inputAccepted) commitPendingSession();
@@ -241,26 +239,7 @@ export class TurnExecutor {
         turnsAgg.setState(bus.store, turnId, abort.signal.aborted ? 'cancelled' : 'completed');
         emit(turnId, { type: 'framework.output', text: result });
         const persistedReply = await onComplete(turnId, result, abort);
-        if (hasPanel) {
-          bus.panelStreams.delete(turnId);
-          bus.publishPanelStream({
-            type: 'complete',
-            stream: { ...panelInitial, text: String(result ?? panelInitial.text), updatedAt: new Date().toISOString() },
-          });
-        }
-        if (hasTeam) {
-          bus.teamStreams.delete(turnId);
-          bus.publishTeamStream({
-            type: 'complete',
-            stream: {
-              ...teamInitial,
-              text: String(hasPanel ? (persistedReply?.text ?? result ?? teamInitial.text) : (result ?? teamInitial.text)),
-              updatedAt: new Date().toISOString(),
-              ...(persistedReply ? { messageId: persistedReply.id, messageSeq: persistedReply.seq } : {}),
-            },
-          });
-        }
-        bus.discardToolStreamRun(turnId);
+        streamHandle.complete({ result, persistedReply });
         return result;
       } catch (error) {
         // 声明归因：只在本次回合声明了执行能力时追加。措辞只说"声明支持"，
@@ -272,23 +251,7 @@ export class TurnExecutor {
           { detail: failureDetail ? `${error.message}${declaredNote}` : null },
         );
         emit(turnId, { type: abort.signal.aborted ? 'framework.cancelled' : 'framework.error', error: error.message });
-        if (hasPanel) {
-          bus.panelStreams.delete(turnId);
-          bus.publishPanelStream({
-            type: abort.signal.aborted ? 'cancelled' : 'error',
-            stream: { ...panelInitial, updatedAt: new Date().toISOString() },
-            error: error.message,
-          });
-        }
-        if (hasTeam) {
-          bus.teamStreams.delete(turnId);
-          bus.publishTeamStream({
-            type: abort.signal.aborted ? 'cancelled' : 'error',
-            stream: { ...teamInitial, updatedAt: new Date().toISOString() },
-            error: error.message,
-          });
-        }
-        bus.discardToolStreamRun(turnId, 'error', error.message);
+        streamHandle.fail({ aborted: abort.signal.aborted, error });
         throw error;
       } finally {
         try {
@@ -313,6 +276,7 @@ export class TurnExecutor {
             }),
           });
         } catch { /* telemetry must not affect the host outcome */ }
+        bus.toolApprovals.cancelForTurn(turnId, '回合已结束');
         bus.running.delete(conversation.id);
         onFinally();
       }

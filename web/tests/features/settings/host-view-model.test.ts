@@ -8,8 +8,10 @@ import {
   cliAvailability,
   detailCapabilities,
   detailFacts,
+  detailRuntimeCapabilities,
   hostCardModel,
   hostDisplayLabel,
+  runtimeCapabilityVariant,
 } from '@/features/settings/hosts/host-view-model';
 import { normalizeTraceHost } from '@/shared/models/host-labels';
 
@@ -105,5 +107,35 @@ describe('host view model', () => {
     expect(facts['最近验证']).toBe('已验证');
     expect(facts['桌面应用']).toBe('26.1');
     expect(facts['内置引擎']).toBe('0.169.1');
+  });
+
+  it('aggregates objective host runtime capabilities including tool approval support', () => {
+    const codexCaps = detailRuntimeCapabilities(
+      'codex',
+      { name: 'codex', status: 'available', capabilities: { toolApprovalSupported: true, toolApprovalReason: 'on-request RPC' } },
+      {
+        version: 1,
+        host: 'codex',
+        source: 'cli',
+        defaultModel: 'gpt-5',
+        reasoningEfforts: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }],
+        models: [{ key: 'gpt-5', id: 'gpt-5', label: 'GPT-5', inputModalities: ['text', 'image'], contextWindow: 256000, reasoningEfforts: [], isDefault: true }],
+      },
+    );
+    const byKey = Object.fromEntries(codexCaps.map(item => [item.key, item]));
+    expect(byKey.modalities).toMatchObject({ value: '支持图片', state: 'supported' });
+    expect(byKey.context).toMatchObject({ value: '256K', state: 'supported' });
+    expect(byKey.reasoning).toMatchObject({ value: '2 档可用', state: 'supported' });
+    expect(byKey.tool_approval).toMatchObject({ value: '支持', state: 'supported', detail: 'on-request RPC' });
+
+    const dshCaps = detailRuntimeCapabilities(
+      'dsh',
+      { name: 'dsh', status: 'available', capabilities: { toolApprovalSupported: false, toolApprovalReason: '不支持逐次审批' } },
+    );
+    const dshApproval = dshCaps.find(item => item.key === 'tool_approval');
+    expect(dshApproval).toMatchObject({ value: '不支持', state: 'unsupported', detail: '不支持逐次审批' });
+    expect(runtimeCapabilityVariant('supported')).toBe('success');
+    expect(runtimeCapabilityVariant('limited')).toBe('warning');
+    expect(runtimeCapabilityVariant('unsupported')).toBe('secondary');
   });
 });

@@ -120,7 +120,7 @@ export class BusQueries {
   queryUnread() {
     const agent = this.bus.panelAgent();
     if (!agent) return { messages: [], receipts: [] };
-    const messages = this.bus.store.all("SELECT seq,role,active_team_id FROM (SELECT seq,role,active_team_id FROM panel_messages WHERE panel_agent_id=? AND context='private' ORDER BY seq DESC LIMIT 200) ORDER BY seq", agent.id);
+    const messages = this.bus.store.all("SELECT seq,role,active_team_id FROM (SELECT seq,role,active_team_id FROM panel_messages WHERE panel_agent_id=? AND context='private' AND withdrawn IS NULL ORDER BY seq DESC LIMIT 200) ORDER BY seq", agent.id);
     const receipts = this.bus.store.all('SELECT r.id,r.text,r.source_message_ids FROM team_request_receipts r JOIN team_requests q ON q.id=r.request_id WHERE q.panel_agent_id=? ORDER BY r.seq', agent.id)
       .map(row => { const sourceMessageIds = JSON.parse(row.source_message_ids); return { id: row.id, sourceMessageIds, isSourceCopy: sourceMessageIds.some(id => this.bus.store.get('SELECT text FROM messages WHERE id=?', id)?.text === row.text) }; });
     return { messages, receipts };
@@ -164,9 +164,11 @@ export class BusQueries {
     const messageTeam = messageId ? this.bus.store.get('SELECT group_id FROM messages WHERE id=?', messageId)?.group_id : null;
     const interactionId = url.pathname.match(/^\/api\/interactions\/([^/]+)\/answer$/)?.[1];
     const interactionTeam = interactionId ? this.bus.store.get('SELECT group_id FROM interactions WHERE id=?', interactionId)?.group_id : null;
+    const approvalId = url.pathname.match(/^\/api\/tool-approvals\/([^/]+)\/resolve$/)?.[1];
+    const approvalTeam = approvalId ? this.bus.store.get('SELECT group_id FROM tool_approvals WHERE id=?', approvalId)?.group_id : null;
     const turnId = url.searchParams.get('turn');
     const turnTeam = turnId ? this.bus.store.get('SELECT c.group_id FROM turns t JOIN conversations c ON c.id=t.conversation_id WHERE t.id=?', turnId)?.group_id : null;
-    return [requestedTeam, endpointTeam, messageTeam, interactionTeam, turnTeam].some(id => this.isArchivedTeam(id));
+    return [requestedTeam, endpointTeam, messageTeam, interactionTeam, approvalTeam, turnTeam].some(id => this.isArchivedTeam(id));
   }
   // overview/snapshot/directory 投影剔除归档团队,保证面板不显示已归档数据。
   filterActiveProjection(pathname, value) {

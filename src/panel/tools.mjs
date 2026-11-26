@@ -17,6 +17,13 @@ import * as panelAgg from '../aggregates/panel.mjs';
 export async function panelTool(bus, sessionId, key, name, args, provenance = {}) {
   const { session, panelAgent } = panelAgg.authenticateSession(bus.store, sessionId, key);
   if (session.context === 'archive-summary') throw new Error('归档摘要不提供工具');
+  if (name === 'approval_request') {
+    return bus.toolApprovals.handleClaudePermissionPrompt({
+      endpointId: session.id,
+      turnId: provenance.turnId,
+      args,
+    });
+  }
   validatePanelTool(session.context, name, args);
   const turnId = provenance.turnId;
   if (turnId && bus.running.get(sessionId)?.turnId !== turnId) throw new Error('工具不属于当前 Panel Agent 执行回合');
@@ -88,6 +95,14 @@ export async function executePanelTool(bus, session, panelAgent, name, args, ori
       panelMessageId: anchor.panelMessageId,
       kind: payload.kind,
       payload,
+    });
+    bus.eventSink.emitPendingQueueUpdate({
+      scope: anchor.groupId ? 'team' : 'panel-private',
+      groupId: anchor.groupId ?? null,
+      conversationId: session.id,
+      action: 'added',
+      id: interaction.id,
+      queueKind: 'interaction',
     });
     return { interaction: interaction.id, state: interaction.state };
   }

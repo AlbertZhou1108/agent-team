@@ -11,7 +11,9 @@ import { modelCatalog } from '../../hosts/catalog.mjs';
 import { dshProcessEnv } from './credentials.mjs';
 import { telemetryObservation } from '../../observation.mjs';
 import { capability, capabilities, executionConditions, tokenConditions } from '../../capability-contract.mjs';
-import { memberExecutionCapabilities, browserToolCapability } from '../../hosts/execution.mjs';
+import { memberExecutionCapabilities, browserToolCapability, approvalToolCapability } from '../../hosts/execution.mjs';
+
+const DSH_APPROVAL_REASON = 'DSH 为无头单次 CLI 宿主，依赖静态执行策略，不支持运行时逐次工具审批';
 
 export const DSH_TRAITS = Object.freeze({});
 
@@ -104,8 +106,11 @@ export function createDshHost({ directory, socketPath, command = 'dsh', model, b
           supported: browser.servers.length > 0,
           reason: browser.servers.length ? null : browser.reason ?? BROWSER_MCP_UNAVAILABLE_REASON,
         }),
+        ...approvalToolCapability({ supported: false, reason: DSH_APPROVAL_REASON }),
       };
     },
+    approvalSupported: false,
+    approvalReason: DSH_APPROVAL_REASON,
     supportsPanelAccess({ access }) {
       return ['read-only', 'workspace-write', 'full-access'].includes(access)
         ? { supported: true }

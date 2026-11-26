@@ -46,11 +46,12 @@ export function insertAgent(store, {
   reasoningEffort = null,
   workspace = null,
   access = 'read-only',
+  approvalMode = 'auto',
   created,
   updated,
 }) {
   store.run(
-    'INSERT INTO panel_agents(id, singleton, name, host, model_provider, model, reasoning_effort, workspace, access, created, updated) VALUES(?,1,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO panel_agents(id, singleton, name, host, model_provider, model, reasoning_effort, workspace, access, approval_mode, created, updated) VALUES(?,1,?,?,?,?,?,?,?,?,?,?)',
     id,
     name,
     host,
@@ -59,6 +60,7 @@ export function insertAgent(store, {
     reasoningEffort,
     workspace,
     access,
+    approvalMode,
     created,
     updated,
   );
@@ -74,10 +76,11 @@ export function updateAgent(store, {
   reasoningEffort = null,
   workspace = null,
   access,
+  approvalMode = 'auto',
   updated,
 }) {
   store.run(
-    'UPDATE panel_agents SET name=?,host=?,model_provider=?,model=?,reasoning_effort=?,workspace=?,access=?,updated=? WHERE id=?',
+    'UPDATE panel_agents SET name=?,host=?,model_provider=?,model=?,reasoning_effort=?,workspace=?,access=?,approval_mode=?,updated=? WHERE id=?',
     name,
     host,
     modelProvider,
@@ -85,6 +88,7 @@ export function updateAgent(store, {
     reasoningEffort,
     workspace,
     access,
+    approvalMode,
     updated,
     id,
   );
@@ -109,7 +113,7 @@ export function messageSeq(store, id) {
 export function privateMessagesForState(store, panelAgentId, summary = false) {
   return store.all(
     `SELECT * FROM (
-      SELECT ${summary ? 'seq,id,role,created,active_team_id' : '*'} FROM panel_messages WHERE panel_agent_id=? AND context='private' ORDER BY seq DESC LIMIT 200
+      SELECT ${summary ? 'seq,id,role,created,active_team_id' : '*'} FROM panel_messages WHERE panel_agent_id=? AND context='private' AND withdrawn IS NULL ORDER BY seq DESC LIMIT 200
     ) ORDER BY seq`,
     panelAgentId,
   );
@@ -124,7 +128,7 @@ export function privateMessagePage(store, panelAgentId, { history = false, befor
   let where = history ? 'seq<=?' : 'seq>?';
   if (before > 0) { where += ' AND seq<?'; params.push(before); }
   return store.all(
-    "SELECT * FROM panel_messages WHERE panel_agent_id=? AND context='private' AND " + where + ' ORDER BY seq DESC LIMIT 201',
+    "SELECT * FROM panel_messages WHERE panel_agent_id=? AND context='private' AND withdrawn IS NULL AND " + where + ' ORDER BY seq DESC LIMIT 201',
     ...params,
   );
 }
@@ -132,7 +136,7 @@ export function privateMessagePage(store, panelAgentId, { history = false, befor
 /** 私聊增量读取:seq 游标之后的 200 行。 */
 export function privateMessagesAfter(store, panelAgentId, after = 0) {
   return store.all(
-    "SELECT * FROM panel_messages WHERE panel_agent_id=? AND context='private' AND seq>? ORDER BY seq LIMIT 200",
+    "SELECT * FROM panel_messages WHERE panel_agent_id=? AND context='private' AND withdrawn IS NULL AND seq>? ORDER BY seq LIMIT 200",
     panelAgentId,
     after,
   );
@@ -141,7 +145,7 @@ export function privateMessagesAfter(store, panelAgentId, after = 0) {
 /** 最近一条私聊消息。 */
 export function latestPrivateMessage(store, panelAgentId) {
   return store.get(
-    "SELECT * FROM panel_messages WHERE panel_agent_id=? AND context='private' ORDER BY seq DESC LIMIT 1",
+    "SELECT * FROM panel_messages WHERE panel_agent_id=? AND context='private' AND withdrawn IS NULL ORDER BY seq DESC LIMIT 1",
     panelAgentId,
   ) ?? null;
 }
@@ -149,10 +153,55 @@ export function latestPrivateMessage(store, panelAgentId) {
 /** 某私聊消息之后最近一条助手消息(幂等回放用)。 */
 export function latestPrivateAssistantAfter(store, panelAgentId, seq) {
   return store.get(
-    "SELECT * FROM panel_messages WHERE panel_agent_id=? AND context='private' AND seq>? AND role='assistant' ORDER BY seq DESC LIMIT 1",
+    "SELECT * FROM panel_messages WHERE panel_agent_id=? AND context='private' AND withdrawn IS NULL AND seq>? AND role='assistant' ORDER BY seq DESC LIMIT 1",
     panelAgentId,
     seq,
   ) ?? null;
+}
+
+/** 查询私聊会话当前最老一条未接单的用户指令（未撤回）。 */
+export function pendingPrivateDirective(store, conversationId, panelAgentId) {
+  const rows = store.all(
+    'SELECT o.rowid AS rowid,o.* FROM outbox o WHERE o.conversation_id=? AND o.accepted IS NULL AND o.error IS NULL',
+    conversationId,
+  ).sort((a, b) => a.rowid - b.rowid);
+  for (const box of rows) {
+    let payload;
+    try { payload = JSON.parse(box.payload); } catch { continue; }
+    if (payload?.kind !== 'panel-private' || !payload.panelMessageId) continue;
+    const message = store.get(
+      "SELECT * FROM panel_messages WHERE id=? AND panel_agent_id=? AND context='private' AND role='user' AND withdrawn IS NULL",
+      payload.panelMessageId,
+      panelAgentId,
+    );
+    if (!message) continue;
+    return { outbox: box, message, payload };
+  }
+  return null;
+}
+
+/** 原子更新私聊待投递用户消息文本并释放 Edit Hold。 */
+export function updatePendingPrivateDirective(store, { outboxId, messageId, text }) {
+  return store.transaction(() => {
+    const box = store.get('SELECT * FROM outbox WHERE id=?', outboxId);
+    const msg = store.get('SELECT * FROM panel_messages WHERE id=?', messageId);
+    if (!box || box.accepted !== null || !msg || msg.withdrawn !== null) return null;
+    store.run('UPDATE panel_messages SET text=? WHERE id=?', text, messageId);
+    store.run('UPDATE outbox SET edit_hold_until=NULL WHERE id=? AND accepted IS NULL', outboxId);
+    return messageById(store, messageId);
+  });
+}
+
+/** 原子撤回私聊待投递用户消息：置 withdrawn 标记并移除 outbox 行。 */
+export function withdrawPendingPrivateDirective(store, { outboxId, messageId, withdrawn = new Date().toISOString() }) {
+  return store.transaction(() => {
+    const box = store.get('SELECT * FROM outbox WHERE id=?', outboxId);
+    const msg = store.get('SELECT * FROM panel_messages WHERE id=?', messageId);
+    if (!box || box.accepted !== null || !msg || msg.withdrawn !== null) return null;
+    store.run('UPDATE panel_messages SET withdrawn=? WHERE id=?', withdrawn, messageId);
+    store.run('DELETE FROM outbox WHERE id=? AND accepted IS NULL', outboxId);
+    return messageById(store, messageId);
+  });
 }
 
 /** 回填用户消息的所属团队(回合过程中模型可能切换了 activeTeamId)。 */

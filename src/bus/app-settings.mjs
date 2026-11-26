@@ -158,4 +158,12 @@ export class AppSettings {
   updateWorktreeSettings(value) {
     return settingsAgg.updateWorktreeSettings(this.bus.store, value);
   }
+
+  dispatchSettings() {
+    return settingsAgg.dispatchSettings(this.bus.store);
+  }
+
+  updateDispatchSettings(value) {
+    return settingsAgg.updateDispatchSettings(this.bus.store, value);
+  }
 }

@@ -31,6 +31,16 @@ export const useTeamDirectiveStore = defineStore('team-directives', {
       this.entry(groupId).draft = text;
       this.persist();
     },
+    patchAcceptedMessage(groupId: string, messageId: string, text: string) {
+      const rows = this.acceptedMessages[groupId];
+      if (!rows?.length) return;
+      this.acceptedMessages[groupId] = rows.map(row => (row.id === messageId ? { ...row, text } : row));
+    },
+    removeAcceptedMessage(groupId: string, messageId: string) {
+      const rows = this.acceptedMessages[groupId];
+      if (!rows?.length) return;
+      this.acceptedMessages[groupId] = rows.filter(row => row.id !== messageId);
+    },
     async send(groupId: string, controllerId: string) {
       const entry = this.entry(groupId);
       const text = entry.draft.trim();

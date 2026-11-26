@@ -16,12 +16,13 @@ import { usePanelAgentPage } from './use-panel-agent-page';
  * 视图状态 / 查询 / 动作 / 面板流订阅全部在 usePanelAgentPage。
  */
 const {
-  panelQuery, panel, interactionsQuery, panelState, ui,
+  panelQuery, panel, interactionsQuery, pendingDirective, pendingQueueItems, pendingQueueQuery,
+  approvalBusyId, directiveEditor, panelState, ui,
   editing, form, availableHosts, catalogLoading, catalogError,
-  actionError, saving, modelSaving, stopping, sending,
+  actionError, saving, modelSaving, stopping, sending, privateRunning,
   contextRunning, runningSince, conversationError, privateStreaming,
   clearingNotifications, confirmRequest, draft, activeTeamId,
-  onAttach, onRemoveAttachment, sendMessage, stopTurn, beginEdit,
+  onAttach, onRemoveAttachment, sendMessage, stopTurn, resolvePanelToolApproval, beginEdit,
   cancelEdit, saveAgent, updateAgentModel, loadCatalog, openTeam,
   takeover, handback, resolveRuntime, resetSession, clearNotifications,
   runConfirm, cancelConfirm,
@@ -83,7 +84,14 @@ const {
           :streaming="privateStreaming"
           :teams="panel.teams"
           :interactions="interactionsQuery.data.value ?? []"
+          :pending-directive="pendingDirective"
+          :editing-message-id="directiveEditor.editingMessageId.value"
+          :edit-draft="directiveEditor.editDraft.value"
+          :directive-busy="directiveEditor.busy.value"
+          :pending-queue="pendingQueueItems"
+          :approval-busy-id="approvalBusyId"
           :sending="sending"
+          :running="privateRunning"
           :context-running="contextRunning"
           :running-since="runningSince"
           :stopping="stopping"
@@ -99,6 +107,14 @@ const {
           @edit="beginEdit"
           @reset-session="resetSession"
           @update-model="updateAgentModel"
+          @update:edit-draft="directiveEditor.editDraft.value = $event"
+          @start-edit="directiveEditor.startEdit($event)"
+          @cancel-edit="directiveEditor.cancelEdit()"
+          @save-edit="directiveEditor.saveEdit()"
+          @withdraw-directive="directiveEditor.withdrawDirective($event)"
+          @interrupt-directive="directiveEditor.interruptDirective($event)"
+          @resolve-approval="resolvePanelToolApproval"
+          @pending-answered="pendingQueueQuery.refetch()"
         />
         <PanelAgentSidebar
           v-model="activeTeamId"

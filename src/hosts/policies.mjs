@@ -8,6 +8,7 @@ export function executionPolicy(context) {
     mode,
     allowShell: mode !== 'communication' && context.policy?.allowShell === true,
     allowBrowser: mode !== 'communication' && context.policy?.allowBrowser === true,
+    approvalMode: mode !== 'communication' && context.policy?.approvalMode === 'ask' ? 'ask' : 'auto',
     ...(panelAccess ? { access: panelAccess } : {}),
   };
 }
@@ -70,12 +71,18 @@ export function claudeBuiltins(policy) {
   return ['Read', 'Glob', 'Grep', ...files, ...(policy.allowShell ? ['Bash'] : [])];
 }
 
+const CLAUDE_READ_ONLY_BUILTINS = new Set(['Read', 'Glob', 'Grep']);
+
 // Panel Agent 私人会话的 Claude 配置：Write/Edit 不受 Bash 沙箱约束，
 // workspace-write 必须用权限路径规则把文件工具收在私人工作区内。
 export function claudeExecutionConfig(policy, tools, workspace, browserServers = [], extraWritableRoots = []) {
   const panelAccess = policy.access ?? null;
   const builtins = claudeBuiltins(policy);
+  const askApproval = policy.mode !== 'communication' && policy.approvalMode === 'ask';
   const allowed = tools.map(tool => `mcp__agent_team__${tool.name}`);
+  if (askApproval && !allowed.includes('mcp__agent_team__approval_request')) {
+    allowed.push('mcp__agent_team__approval_request');
+  }
   // 外置浏览器 MCP：仅当本轮 allowBrowser 且启动配置真实挂载时才放行该 server 的全部工具。
   if (policy.allowBrowser === true && policy.mode !== 'communication') {
     for (const server of Array.isArray(browserServers) ? browserServers : []) {
@@ -87,17 +94,28 @@ export function claudeExecutionConfig(policy, tools, workspace, browserServers =
     .filter(root => typeof root === 'string' && root && root !== workspace);
   let sandbox = null;
   if (panelAccess === 'workspace-write') {
-    allowed.push('Read', 'Glob', 'Grep', 'Bash', 'Edit(**)', 'Write(**)');
-    sandbox = { enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true };
+    allowed.push(...(askApproval ? ['Read', 'Glob', 'Grep'] : ['Read', 'Glob', 'Grep', 'Bash', 'Edit(**)', 'Write(**)']));
+    sandbox = {
+      enabled: true,
+      allowUnsandboxedCommands: false,
+      failIfUnavailable: true,
+      ...(askApproval ? { autoAllowBashIfSandboxed: false } : {}),
+    };
   } else {
-    allowed.push(...builtins);
+    allowed.push(...(askApproval ? builtins.filter(tool => CLAUDE_READ_ONLY_BUILTINS.has(tool)) : builtins));
     if (panelAccess !== 'full-access' && policy.allowShell) {
       const filesystem = policy.mode === 'read-only'
         ? { denyWrite: [workspace] }
         : extraRoots.length
           ? { allowWrite: extraRoots }
           : null;
-      sandbox = { enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true, ...(filesystem ? { filesystem } : {}) };
+      sandbox = {
+        enabled: true,
+        allowUnsandboxedCommands: false,
+        failIfUnavailable: true,
+        ...(askApproval ? { autoAllowBashIfSandboxed: false } : {}),
+        ...(filesystem ? { filesystem } : {}),
+      };
     }
   }
   return { builtins, allowed, sandbox };

@@ -36,6 +36,7 @@ export const usePanelAgentStore = defineStore('panel-agent', {
     sendError: '',
     attachments: [] as AttachmentDraft[],
     clientMessageId: null as string | null,
+    clientMessageKey: null as string | null,
   }),
   actions: {
     persist() {
@@ -119,19 +120,24 @@ export const usePanelAgentStore = defineStore('panel-agent', {
       this.draft = '';
       this.submitting = true;
       this.sendError = '';
-      // 结果未确认前 clientMessageId 保持不变:同一 ID 重试由服务端幂等回放,不会重复建消息。
-      const clientMessageId = this.clientMessageId ?? crypto.randomUUID();
       const attachmentIds = this.attachments
         .map(item => item.attachment?.id)
         .filter((id): id is string => Boolean(id));
+      const requestKey = JSON.stringify({ value, attachmentIds });
+      // 结果未确认前仅对同一正文+附件重试复用 clientMessageId;用户改写内容必须生成新 ID,避免 409。
+      const clientMessageId = (this.clientMessageKey === requestKey && this.clientMessageId)
+        ? this.clientMessageId
+        : crypto.randomUUID();
       try {
         const response = await api.panelMessage(value, activeTeamId ?? null, { clientMessageId, attachmentIds });
         // 服务端明确确认:本轮草稿与消息 ID 都收尾,下一条消息生成新 ID。
         this.clientMessageId = null;
+        this.clientMessageKey = null;
         this.attachments = [];
         return response;
       } catch (error) {
         this.clientMessageId = clientMessageId;
+        this.clientMessageKey = requestKey;
         if (!this.draft.trim()) this.draft = value;
         this.sendError = error instanceof Error ? error.message : String(error);
         throw error;

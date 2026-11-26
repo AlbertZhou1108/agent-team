@@ -118,3 +118,10 @@ export interface AttachmentSettings {
   maxImagePixels: number;
   updated: string | null;
 }
+
+export type DispatchSendMode = 'queue' | 'interrupt';
+
+export interface DispatchSettings {
+  defaultSendMode: DispatchSendMode;
+  updated: string | null;
+}

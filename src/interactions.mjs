@@ -107,6 +107,19 @@ export class Interactions {
     this.bus.store.updateInteractionPayload(row.id, { ...payload, steps: resolved });
     return this.deliverAnswer(row, flowAnswerText(payload, resolved), { answers: resolved.map(step => step.answer) });
   }
+  /** @param {Record<string, any> | null | undefined} row @param {'added' | 'resolved' | 'cancelled'} action */
+  emitQueueChange(row, action) {
+    if (!row) return;
+    this.bus.eventSink?.emitPendingQueueUpdate({
+      scope: row.group_id ? 'team' : 'panel-private',
+      groupId: row.group_id ?? null,
+      conversationId: row.conversation_id ?? null,
+      action,
+      id: row.id,
+      state: row.state,
+      queueKind: 'interaction',
+    });
+  }
   /** 答复落库 + 投递:协作上下文进群记录并经 pump 唤醒,私人上下文经 outbox 投递。
    *  @param {Record<string, any>} row @param {string} text @param {Record<string, any>} answer */
   deliverAnswer(row, text, answer) {
@@ -125,7 +138,9 @@ export class Interactions {
         this.bus.store.setInteractionState(row.id, 'answered', answer);
         this.bus.enqueuePanelPrivateAnswer(row.panel_agent_id, text);
       }
-      return interactionView(this.bus.store.interaction(row.id));
+      const updated = interactionView(this.bus.store.interaction(row.id));
+      this.emitQueueChange(updated, 'resolved');
+      return updated;
     }
     const message = this.bus.store.transaction(() => {
       const value = messagesAgg.append(this.bus.store, row.group_id, 'user', row.member_id, 'send', text, row.message_id);
@@ -134,7 +149,9 @@ export class Interactions {
     });
     this.bus.emit('message', message);
     queueMicrotask(() => this.bus.pump());
-    return interactionView(this.bus.store.interaction(row.id));
+    const updated = interactionView(this.bus.store.interaction(row.id));
+    this.emitQueueChange(updated, 'resolved');
+    return updated;
   }
   /** @param {Record<string, any>} row @param {Record<string, any>} payload @param {Record<string, any> | null | undefined} answer */
   decideActionInteraction(row, payload, answer) {
@@ -162,6 +179,7 @@ export class Interactions {
     // 先落账再执行,避免执行中的控制者变更收尾把本行误判为待取消。
     this.bus.store.setInteractionState(row.id, 'answered', answer);
     const decidedView = interactionView(this.bus.store.interaction(row.id));
+    this.emitQueueChange(decidedView, 'resolved');
     if (row.kind === 'group_delete' && answer.approved) {
       // 删除会级联清除卡片和发起会话；只等待结果，不投递成功消息。
       return this.bus.deleteGroup(row.group_id).then(() => decidedView, error => {
@@ -272,6 +290,8 @@ export class Interactions {
       kind,
       payload: { kind, text, args, cardOnly: true },
     });
-    return interactionView(row);
+    const createdView = interactionView(row);
+    this.emitQueueChange(createdView, 'added');
+    return createdView;
   }
 }

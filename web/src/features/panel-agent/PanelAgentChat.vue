@@ -15,12 +15,16 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty';
 import ConversationWorkspace from '@/features/messages/ConversationWorkspace.vue';
+import PendingQueueDrawer from '@/features/messages/PendingQueueDrawer.vue';
 import type {
   Interaction,
   PanelAgent,
   TeamRequest,
   PanelMessage,
   PanelStream,
+  PendingDirective,
+  PendingQueueItem,
+  ToolApprovalDecision,
 } from '@/shared/api/raw-types';
 import PanelAgentComposer from './PanelAgentComposer.vue';
 import TeamRequestCard from './TeamRequestCard.vue';
@@ -39,7 +43,14 @@ const props = defineProps<{
   streaming?: PanelStream | null;
   teams: PanelTeam[];
   interactions?: Interaction[];
+  pendingDirective?: PendingDirective | null;
+  editingMessageId?: string | null;
+  editDraft?: string;
+  directiveBusy?: boolean;
+  pendingQueue?: PendingQueueItem[];
+  approvalBusyId?: string | null;
   sending: boolean;
+  running?: boolean;
   contextRunning: boolean;
   /** 服务端记录的回合开始时间,用于运行卡计时;缺失时不显示时长。 */
   runningSince?: string | null;
@@ -62,6 +73,14 @@ const emit = defineEmits<{
   updateModel: [form: PanelAgentForm];
   attach: [files: File[]];
   removeAttachment: [localId: string];
+  'update:editDraft': [value: string];
+  'start-edit': [directive: PendingDirective];
+  'cancel-edit': [];
+  'save-edit': [];
+  'withdraw-directive': [messageId: string];
+  'interrupt-directive': [messageId: string];
+  'resolve-approval': [id: string, decision: ToolApprovalDecision];
+  'pending-answered': [];
 }>();
 
 const globalContextKey = '__global__';
@@ -149,6 +168,10 @@ const suggestions = [
     @load-more="records.fetchNextPage()"
     :stream-source="readPanelStreamViews"
     :interactions="interactions ?? []"
+    :pending-directive="showHistory ? null : pendingDirective"
+    :editing-message-id="editingMessageId"
+    :edit-draft="editDraft"
+    :directive-busy="directiveBusy"
     :group-system-messages="false"
     :traceable="false"
     :markdown="true"
@@ -158,6 +181,12 @@ const suggestions = [
     :reset-key="showHistory ? 'history' : globalContextKey"
     :aria-label="'Panel Agent 私人会话'"
     :on-reach-bottom="markPanelRead"
+    @update:edit-draft="emit('update:editDraft', $event)"
+    @start-edit="emit('start-edit', $event)"
+    @cancel-edit="emit('cancel-edit')"
+    @save-edit="emit('save-edit')"
+    @withdraw-directive="emit('withdraw-directive', $event)"
+    @interrupt-directive="emit('interrupt-directive', $event)"
   >
     <template #leading><div class="agent-mark agent-mark-small"><Bot /></div></template>
     <template #actions>
@@ -225,12 +254,25 @@ const suggestions = [
       <TeamRequestCard v-for="request in (requests ?? []).filter(row => row.source_user_message_id === message.id)" :key="request.id" :request="request" :team-name="teams.find(team => team.id === request.group_id)?.name ?? '团队'" />
     </template>
 
+    <template #drawer>
+      <PendingQueueDrawer
+        v-if="!showHistory"
+        :items="pendingQueue ?? []"
+        :scope-key="`panel:${agent.id}`"
+        :busy-id="approvalBusyId"
+        @resolve-approval="(id, decision) => emit('resolve-approval', id, decision)"
+        @answered="emit('pending-answered')"
+      />
+    </template>
+
     <template #composer>
       <PanelAgentComposer v-if="!showHistory"
         v-model="draft"
         v-model:form="form"
         :agent="agent"
         :sending="sending"
+        :running="Boolean(running)"
+        :queue-locked="Boolean(pendingDirective)"
         :stopping="stopping"
         :hosts="hosts"
         :catalog-loading="catalogLoading"

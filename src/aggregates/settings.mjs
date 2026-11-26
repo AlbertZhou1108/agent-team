@@ -1,5 +1,5 @@
 // settings 聚合:模型策略(global_model_policy)、自定义策略配置(model_policy_presets)、
-// 主题包(theme_packs)与附件设置(attachment_settings)的存取边界。
+// 主题包(theme_packs)、附件设置(attachment_settings)与全局发送偏好(dispatch_settings)的存取边界。
 // 业务模块只通过本模块读写这些表;策略/主题的语义校验仍留在 model-policy.mjs 与 Bus。
 // 所有函数接收 store,不持有全局状态。
 //
@@ -7,7 +7,10 @@
 // - global_model_policy 是单行(singleton=1),preset_id 只允许指向存在的自定义配置或内置哨兵;
 // - model_policy_presets.name 唯一,且在用的配置不允许删除;
 // - theme_packs.name 唯一;内置主题不进库,库里只存用户上传的包;
-// - attachment_settings 是单行(singleton=1),空表读取默认值。
+// - attachment_settings 是单行(singleton=1),空表读取默认值;
+// - dispatch_settings 是单行(singleton=1),空表读取默认 'queue'。
+
+import { DEFAULT_SEND_MODE, normalizeSendMode } from '../core/dispatch-decisions.mjs';
 
 // --- 模型策略 ---------------------------------------------------------------
 
@@ -147,4 +150,43 @@ export function updateWorktreeSettings(store, value) {
     checkpointLimit, updated,
   );
   return worktreeSettings(store);
+}
+
+// --- 全局发送调度偏好(单行;默认 'queue',可选 'interrupt') --------------------
+
+export function normalizeDispatchSettings(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('发送偏好设置格式无效');
+  }
+  const unknown = Object.keys(value).filter(key => key !== 'defaultSendMode');
+  if (unknown.length) throw new Error(`未知发送偏好字段：${unknown.join(', ')}`);
+  if (typeof value.defaultSendMode !== 'string' || !value.defaultSendMode) {
+    throw new Error('缺少 defaultSendMode');
+  }
+  return { defaultSendMode: normalizeSendMode(value.defaultSendMode) };
+}
+
+export function dispatchSettings(store) {
+  const row = store.get('SELECT default_send_mode,updated FROM dispatch_settings WHERE singleton=1');
+  if (!row) {
+    return {
+      defaultSendMode: DEFAULT_SEND_MODE,
+      updated: null,
+    };
+  }
+  return {
+    defaultSendMode: normalizeSendMode(row.default_send_mode),
+    updated: row.updated ?? null,
+  };
+}
+
+export function updateDispatchSettings(store, value) {
+  const { defaultSendMode } = normalizeDispatchSettings(value);
+  const updated = new Date().toISOString();
+  store.run(
+    `INSERT INTO dispatch_settings(singleton,default_send_mode,updated) VALUES(1,?,?)
+     ON CONFLICT(singleton) DO UPDATE SET default_send_mode=excluded.default_send_mode,updated=excluded.updated`,
+    defaultSendMode, updated,
+  );
+  return dispatchSettings(store);
 }

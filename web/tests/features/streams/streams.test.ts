@@ -211,6 +211,20 @@ describe('panel-reducer', () => {
       });
       expect(state.summary.stream?.text).toBe('摘要快照');
       expect(state.private?.text).toBe('会话快照');
+      expect(
+        reducePanelStream(state, {
+          type: 'directive-update',
+          action: 'enqueued',
+          messageId: 'm1',
+        }),
+      ).toBe(state);
+      expect(
+        reducePanelStream(state, {
+          type: 'pending-queue-update',
+          action: 'added',
+          id: 'app-1',
+        }),
+      ).toBe(state);
       expect(initialPanelStreamState()).toEqual({
         private: null,
         summary: { stream: null, active: false },
@@ -434,6 +448,12 @@ describe('use-team-stream', () => {
       expect(reduceTeamStream({}, { type: 'cancelled', stream }, 'g1')).toEqual(
         {},
       );
+      expect(
+        reduceTeamStream(state, { type: 'directive-update', action: 'enqueued', groupId: 'g1', messageId: 'm1' }, 'g1'),
+      ).toBe(state);
+      expect(
+        reduceTeamStream(state, { type: 'pending-queue-update', action: 'added', groupId: 'g1', id: 'app-1' }, 'g1'),
+      ).toBe(state);
     });
   });
 });
