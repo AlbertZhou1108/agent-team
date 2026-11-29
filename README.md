@@ -6,9 +6,9 @@
 
 把需求交给主 Agent，让不同助手负责策划、执行和审阅。你可以通过桌面窗口、浏览器，或直接从已接入的 CLI Agent 使用 MCP 协作，把工作留在自己的工作文件夹中。
 
-[下载 v0.5.3](https://github.com/AlbertZhou1108/agent-team/releases/tag/v0.5.3) · [开始使用](guide/quick-start.md) · [使用指南](guide/user-guide.md) · [能力边界](guide/limitations.md)
+[下载 v0.6.0](https://github.com/AlbertZhou1108/agent-team/releases/tag/v0.6.0) · [开始使用](guide/quick-start.md) · [使用指南](guide/user-guide.md) · [能力边界](guide/limitations.md)
 
-项目正在从浏览器入口逐渐收敛到桌面窗口：开发态可用 `npm run desktop` 打开独立窗口，见[开发与构建](guide/development.md)；当前可下载的发行包仍通过浏览器使用。
+项目正在从浏览器入口逐渐收敛到桌面窗口：开发态可用 `npm run desktop` 打开独立窗口，见[开发与构建](guide/development.md)；v0.6.0 可下载发行包同样自带运行环境。
 
 ![一个人组织多个助手共同完成工作](assets/readme/collaboration-hero.png)
 
@@ -18,7 +18,7 @@
 
 你不必先了解消息总线、命令行参数或适配器。打开 Agent Team，选择一个可用的 AI 工具，就能开始和私人助手聊天。需要多人配合时，再创建团队。
 
-当前源码可把本机已有的 **Codex、Claude Code、DSH 和 ZCode** 作为团队成员；**WorkBuddy** 可作为外部主控通过 MCP 接入，但不作为成员启动。可以使用一种工具，也可以让不同工具的成员加入同一个团队。
+当前版本由 **Codex、Claude Code、DSH（DeepSeek Harness）** 三款独立 CLI 作为团队成员与私人助手执行引擎；**Codex、Claude、DSH、ZCode 与 WorkBuddy（含 WorkBuddy AI）** 五款外部桌面应用均可通过 MCP 作为外部主控接入，用来发起和指挥团队。可以使用一种工具，也可以让不同 CLI 引擎的成员加入同一个团队。
 
 ![私人助手帮助整理读书会需求](assets/readme/02-private-assistant.png)
 
@@ -78,15 +78,19 @@
 
 ## 开始使用
 
-1. **准备一个 AI 工具**：安装并配置 Codex、Claude Code、DSH 或 ZCode 中的至少一种，登录与额度由该工具管理。WorkBuddy 可作为外部主控接入，但不能作为团队成员启动。
+1. **准备一个 AI 工具**：安装并配置 Codex、Claude Code 或 DSH（DeepSeek Harness）中的至少一种 CLI 作为执行引擎；也可配合 Codex、Claude、DSH、ZCode 或 WorkBuddy（WorkBuddy AI）桌面应用作为外部主控。登录与额度由对应宿主账号管理。
 2. **选择入口**：在 [Releases](https://github.com/AlbertZhou1108/agent-team/releases) 下载安装包并打开面板；也可以从源码运行 `agent-team connect`，把 Agent Team MCP 接入现有宿主，无头使用协作能力。
 3. **选择可用工具，开始聊天**：检测只检查通信，不发送模型消息。需要协作时，创建团队并指定工作文件夹与访问范围。
 
 ![首次引导中的工具可用状态](assets/readme/01-connect.png)
 
-**v0.5.0 提供 macOS Apple Silicon（arm64）、Windows x64 与 Linux x64 发行包**，各自附 SHA-256 校验文件，自带运行环境，无需自行安装 Node 或构建前端。包均未签名、未公证，安装时的系统安全提示需要手动放行。v0.5.0 的数据目录 schema 升级到 v18，升级前请先停止服务。详细步骤、数据备份和升级方式见[快速开始](guide/quick-start.md)。
+**v0.6.0 提供 macOS Apple Silicon（arm64）、Windows x64 与 Linux x64 发行包**，各自附 SHA-256 校验文件，自带运行环境，无需自行安装 Node 或构建前端。包均未签名、未公证，安装时的系统安全提示需要手动放行。v0.6.0 的数据目录 schema 已升级到 v30，升级前请先停止服务。详细步骤、数据备份和升级方式见[快速开始](guide/quick-start.md)。
 
-**版本边界**：v0.5.0 发行包早于当前源码中的 ZCode 成员适配与 WorkBuddy 主控登记。需要使用这些宿主时，请从当前源码运行，或确认后续发行包已经包含相应适配。
+### v0.6.0 核心能力亮点
+
+- **工作区评审与 Worktree 存档点**：团队工作区右侧支持多标签页、仓库 Git Diff 评审、全仓 Shiki 语法高亮与成员级 Git worktree 存档点创建及一键回滚。
+- **运行中引导与高危工具审批**：支持在成员/助手回合运行期间写入引导队列（排队、打断、挂起、编辑、撤回），并在策略启用时拦截高危工具执行等待人工授权。
+- **四层宿主适配与 CLI/桌面主控分离**：独立 CLI 执行引擎（Codex / Claude Code / DSH）与五家外部桌面 MCP 主控（含 WorkBuddy AI 与 ZCode 多模态附件）明确分层，并在设置页提供统一 5 宿主账本列表与分平面 Tab 详情。
 
 ## 适合什么工作
 
@@ -112,10 +116,10 @@ Agent Team 采用**单进程本地服务 + 单文件 SQLite + 独立宿主 CLI �
 
 - **三入口共用同一本地服务**：浏览器与 Electron 桌面窗口共用同一份 `web/dist` 前端（桌面壳只负责开窗、托盘与单实例）；外部主控通过固定 stdio MCP shim 经本地 socket / named pipe 接入。HTTP 固定只监听 `127.0.0.1`，并对 Host、Origin、跨站请求与 CSP 做校验。
 - **分域会话与投递安全**：每个团队由单一主 Agent 串行调度，普通成员之间走独立双人上下文可并行协作；`send` 立即落库并唤醒，`note` 随下一条正式消息合并。运行态无法确认时标记为 `unknown` 并阻断后续投递，仅由人工核实解除，不自动重放。
-- **统一宿主契约与策略边界**：Codex、Claude Code、DSH、ZCode 作为独立 CLI 子进程直接读写受策略约束的项目目录；宿主不支持请求策略时直接拒绝回合，不静默降级权限。WorkBuddy 无成员工厂，仅通过 MCP 作为外部主控接入。
-- **核心聚合与纯 Web 前端**：本地 SQLite（schema v22）由 `src/aggregates/` 8 个聚合模块守护核心表不变式与嵌套事务；前端通过 REST + 双路 SSE（`useEventStream` 单一出口按帧批处理）+ 四档轮询工作，对桌面能力保持可选注入与 HTTP 回退。
+- **统一宿主契约与策略边界**：宿主层按四层适配架构划分，Codex、Claude Code、DSH 三个独立 CLI 执行器直接读写受策略约束的工作区或独立 Git worktree；宿主不支持请求策略或高危审批时显式汇报，不静默降级权限。五家桌面应用（含 ZCode 与 WorkBuddy）统一通过 MCP 作为外部主控接入，仅负责协调团队，不直接启动成员回合。
+- **核心聚合与纯 Web 前端**：本地 SQLite（schema v30）由 `src/aggregates/` 9 个聚合模块守护核心表不变式与嵌套事务；前端通过 REST + 双路 SSE（`useEventStream` 单一出口按帧批处理）+ 四档轮询工作，对桌面能力保持可选注入与 HTTP 回退。
 
-更多子系统设计（启动与单实例模型、消息调度流水线、聚合与数据表域、前端架构及四家宿主适配细节），见[技术架构](guide/architecture.md)与[宿主适配](guide/host-adapters.md)。
+更多子系统设计（启动与单实例模型、消息调度流水线、Worktree 存档点、审批网关及宿主适配细节），见[技术架构](guide/architecture.md)与[宿主适配](guide/host-adapters.md)。
 
 ## 进一步了解
 

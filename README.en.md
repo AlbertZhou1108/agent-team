@@ -6,9 +6,9 @@
 
 Hand a request to a Main Agent and let different assistants handle planning, execution, and review. Collaborate from a desktop window, a browser, or directly from an already-connected CLI agent via MCP—keeping your work in your own project folder.
 
-[Download v0.5.3](https://github.com/AlbertZhou1108/agent-team/releases/tag/v0.5.3) · [Quick Start](guide/en/quick-start.md) · [User Guide](guide/en/user-guide.md) · [Limitations](guide/en/limitations.md)
+[Download v0.6.0](https://github.com/AlbertZhou1108/agent-team/releases/tag/v0.6.0) · [Quick Start](guide/en/quick-start.md) · [User Guide](guide/en/user-guide.md) · [Limitations](guide/en/limitations.md)
 
-The project is gradually converging from the browser UI to a native desktop window: during development you can launch the standalone window with `npm run desktop` (see [Development & Build](guide/en/development.md)); current downloadable release packages still open in the browser.
+The project is gradually converging from the browser UI to a native desktop window: during development you can launch the standalone window with `npm run desktop` (see [Development & Build](guide/en/development.md)); v0.6.0 release packages ship a self-contained runtime out of the box.
 
 ![One person organizing multiple assistants to complete work together](assets/readme/collaboration-hero.png)
 
@@ -18,7 +18,7 @@ The project is gradually converging from the browser UI to a native desktop wind
 
 You do not need to learn message buses, CLI flags, or adapters upfront. Open Agent Team, choose an available AI tool, and start chatting with your private assistant (Panel Agent). When a task calls for multiple roles, create a team.
 
-Current source supports **Codex, Claude Code, DSH, and ZCode** as spawnable team members; **WorkBuddy** can connect as an External controller via MCP without being launched as a member. You can stick to one tool or mix different tools inside the same team.
+Current releases use **Codex, Claude Code, and DSH (DeepSeek Harness)** as standalone CLI execution engines for team members and the private assistant; **Codex, Claude, DSH, ZCode, and WorkBuddy (including WorkBuddy AI)** can attach as external desktop MCP controllers to organize and coordinate teams. You can run all roles on one engine or mix different CLI engines inside the same team.
 
 ![Private assistant helping scope a reading club request](assets/readme/02-private-assistant.png)
 
@@ -78,15 +78,19 @@ As discussions grow, use global search to jump across teams, members, settings, 
 
 ## Getting Started
 
-1. **Prepare an AI tool**: Install and configure at least one of Codex, Claude Code, DSH, or ZCode; login and usage quotas are managed by that tool. WorkBuddy can attach as an External controller, not as a spawned member.
+1. **Prepare an AI tool**: Install and configure at least one CLI execution engine (Codex, Claude Code, or DSH / DeepSeek Harness); optionally pair with Codex, Claude, DSH, ZCode, or WorkBuddy (WorkBuddy AI) desktop apps as external controllers. Login and usage quotas remain managed by each host.
 2. **Choose an entry point**: Download a release package from [Releases](https://github.com/AlbertZhou1108/agent-team/releases) and open the panel, or run `agent-team connect` from source to plug Agent Team MCP into an existing host for headless collaboration.
 3. **Select an available tool and start chatting**: Connection probes only verify protocol reachability without sending model prompts. When you need collaboration, create a team and choose its workspace folder and access policy.
 
 ![Tool availability during first-run onboarding](assets/readme/01-connect.png)
 
-**v0.5.0 provides release packages for macOS Apple Silicon (arm64), Windows x64, and Linux x64**, each with a SHA-256 checksum and a bundled runtime—no separate Node install or frontend build required. Packages are unsigned and unnotarized, so OS security prompts must be approved manually. v0.5.0 upgrades the data-directory schema to v18; stop running services before upgrading. See [Quick Start](guide/en/quick-start.md) for backup and upgrade steps.
+**v0.6.0 provides release packages for macOS Apple Silicon (arm64), Windows x64, and Linux x64**, each with a SHA-256 checksum and a bundled runtime—no separate Node install or frontend build required. Packages are unsigned and unnotarized, so OS security prompts must be approved manually. v0.6.0 upgrades the data-directory schema to v30; stop running services before upgrading. See [Quick Start](guide/en/quick-start.md) for backup and upgrade steps.
 
-**Release boundary**: The v0.5.0 release packages predate the ZCode member adapter and WorkBuddy controller registration in current source. Run from source to use those hosts, or wait for a newer release build.
+### Highlights in v0.6.0
+
+- **Workspace Review & Worktree Checkpoints**: Multi-tab right pane, live Git diff review, full-repository Shiki syntax highlighting, and member-level Git worktree checkpoints with one-click rollback.
+- **In-Flight Steering & Runtime Tool Approvals**: Queue, interrupt, hold, edit, or withdraw in-flight instructions, and intercept high-risk runtime tool calls for explicit approval when enabled by team or Panel Agent policy.
+- **Layered Host Architecture & Unified Settings**: Four-layer host adapter stack, Claude CLI active wake, ZCode image attachments, WorkBuddy / WorkBuddy AI MCP integration, and a unified 5-host Settings ledger with CLI/desktop detail tabs.
 
 ## Where It Fits Best
 
@@ -112,10 +116,10 @@ Agent Team runs as a **single-process local service + single-file SQLite + indep
 
 - **Three entry points sharing one local service**: The browser and Electron desktop window share the same `web/dist` frontend (the desktop shell only handles windowing, tray, and single-instance); external controllers attach via a fixed stdio MCP shim over a local socket or named pipe. HTTP binds strictly to `127.0.0.1` with Host, Origin, cross-site, and CSP checks.
 - **Scoped sessions & delivery safety**: One Main Agent coordinates each team serially, while peer members collaborate in isolated pair conversations that run in parallel. `send` persists and wakes immediately; `note` batches onto the next formal message. An unconfirmed runtime is marked `unknown` and blocks further delivery until manually verified—never auto-replayed.
-- **Unified host contract & policy boundaries**: Codex, Claude Code, DSH, and ZCode run as separate CLI subprocesses reading and writing the workspace under the active execution policy; turns fail explicitly instead of silently downgrading unsupported policies. WorkBuddy connects strictly as an External controller.
-- **Core aggregates & pure-web UI**: Local SQLite (schema v22) relies on 8 aggregate modules under `src/aggregates/` to guard core invariants and nested transactions. The frontend stays pure web—communicating via REST, dual SSE streams (`useEventStream` with ordered frame batching), and 4-tier polling, with optional preload injection and HTTP fallbacks for desktop helpers.
+- **Unified host contract & policy boundaries**: Built on a four-layer adapter architecture, Codex, Claude Code, and DSH standalone CLI executors read and write the workspace (or managed Git worktrees) under the active policy, failing or gating unsupported capabilities explicitly without silent downgrades. All five desktop apps (including ZCode and WorkBuddy) attach strictly as external MCP controllers rather than spawned executors.
+- **Core aggregates & pure-web UI**: Local SQLite (schema v30) relies on 9 aggregate modules under `src/aggregates/` to guard core invariants and nested transactions. The frontend stays pure web—communicating via REST, dual SSE streams (`useEventStream` with ordered frame batching), and 4-tier polling, with optional preload injection and HTTP fallbacks for desktop helpers.
 
-See [Architecture & Communication](guide/en/architecture.md) and [Host Configuration & Adapters](guide/en/host-adapters.md) for the startup/single-instance model, dispatch pipeline, aggregate boundaries, frontend structure, and per-host adapter details.
+See [Architecture & Communication](guide/en/architecture.md) and [Host Configuration & Adapters](guide/en/host-adapters.md) for the startup/single-instance model, dispatch pipeline, worktree checkpoints, approval gateway, and per-host adapter details.
 
 ## Learn More
 
