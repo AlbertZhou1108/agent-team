@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync, writeFileSync, chmodSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../../server.mjs';
-import { createCodexHost } from '../../member/codex/index.mjs';
-import { createClaudeHost } from '../../member/claude/index.mjs';
-import { createDshHost } from '../../member/dsh/index.mjs';
-import { createZcodeHost } from '../../member/zcode/index.mjs';
+import { createCodexHost } from '../../drivers/codex/index.mjs';
+import { createClaudeHost } from '../../drivers/claude/index.mjs';
+import { createDshHost } from '../../drivers/dsh/index.mjs';
+import { createZcodeHost } from '../../drivers/zcode/index.mjs';
 import { claudeExecutionConfig, executionPolicy } from '../../hosts/policies.mjs';
 import { HOST_DEFINITIONS } from '../../hosts/definitions.mjs';
 import { createTestGroup } from '../support/fixture.mjs';

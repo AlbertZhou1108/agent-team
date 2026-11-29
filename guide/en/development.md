@@ -37,8 +37,9 @@ Native desktop capabilities follow **progressive enhancement**: preload injects 
 | Location | Contents |
 | --- | --- |
 | `src/` | Node ESM backend, core bus facade, and services |
-| `src/hosts/` & `src/host-runtime/` | Host declarations, registries, policies, static capabilities, and install/probe/wake helpers |
-| `src/member/` | Per-host member adapters (`codex/`, `claude/`, `dsh/`, `zcode/`), zero cross-imports |
+| `src/host-core/` & `src/host-runtime/` | Zero-I/O host contracts/transitions/version-gate and runtime registry/monitor/session-manager/`transports/` |
+| `src/drivers/` | Self-contained built-in host drivers (`codex/`, `claude/`, `dsh/`, `zcode/`, `workbuddy/`) |
+| `src/workspace/` | Workspace infrastructure (worktree isolation, checkpoints, read-only preview, workflow templates) |
 | `src/aggregates/` | Core write boundaries and invariants (8 modules guarding `messages`, `turns`, `conversations`, etc.) |
 | `web/` | Vue 3, TypeScript, Vite frontend (npm workspace) |
 | `electron/` | Desktop shell: launcher, main process, tray, preload |

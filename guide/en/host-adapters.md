@@ -9,12 +9,12 @@ Currently four hosts can be spawned as team members, plus one desktop applicatio
 | Host | Underlying Form | Allowed Roles | Active Wake |
 | --- | --- | --- | --- |
 | Codex | Codex CLI `app-server --stdio` | Controller, Member | Supported |
-| Claude Code | Claude Code CLI | Controller, Member | Unsupported (inbox pull) |
+| Claude Code | Claude Code CLI | Controller, Member | Supported (CLI sessions; Claude Desktop stays pull-only) |
 | DSH | DSH CLI | Controller, Member | Supported |
 | ZCode | CLI bundled in ZCode desktop app | Controller, Member | Supported |
 | WorkBuddy | Desktop app, external MCP client | Controller only | Unsupported |
 
-The first four are launched by member factories to hold roles and execute turns; WorkBuddy has no member factory or wake driver, so the framework cannot spawn or inject into it and only integrates via the generic MCP control channel. Codex, DSH, and ZCode register active wake drivers; Claude Code and WorkBuddy stay on persistent inbox polling.
+The first four are launched by member factories to hold roles and execute turns; WorkBuddy has no member factory or wake driver, so the framework cannot spawn or inject into it and only integrates via the generic MCP control channel. Codex, Claude Code CLI, DSH, and ZCode register active wake drivers; Claude Desktop and WorkBuddy stay on persistent inbox polling.
 
 Host registration facts converge per host in [definitions.mjs](../../src/hosts/definitions.mjs): member factory, capabilities, telemetry declarations, active wake driver, skill directory, and controller session discovery are declared in one place and derived into each registry. `session.spawn` is derived from whether a member factory exists, and `session.wake` from whether a wake driver exists. Hosts own accounts, auth, model provider settings, and quotas; the framework provides team communication tools, turn context, and requested policies without managing host credentials.
 
@@ -42,31 +42,31 @@ WorkBuddy is not a spawnable member and does not belong in this member-hosts con
   <img alt="Host Adapter Layer: One Contract, Four CLI Runtimes" src="../../assets/architecture/en/hosts-light.png">
 </picture>
 
-The host subsystem is split into three layers with strict boundaries:
+The host subsystem is split into four unidirectional layers with strict boundaries (see [ADR 0019](../../docs/adr/0019-host-adapter-four-layer-architecture.md)):
 
-- **[src/hosts/](../../src/hosts/) (definitions, capabilities, policies, contract)**: `definitions.mjs` centralizes host declarations; `index.mjs` builds `HOST_FACTORIES` and `assertHostContract` (requiring `run`, plus optional `connectionStatus`, `sessionKey`, `supportsPolicy`, and `capabilities` functions); `policies.mjs` translates `communication | read-only | workspace-write | full-access` into host flags; `capabilities.mjs` and `execution.mjs` **perform no runtime capability probing**—member capabilities are declared statically at development time and combined with team policy, shell flags, and OS boundaries (e.g., Codex falls back to `communication` when shell is disabled, `read-only` keeps read-only shell, and unsupported requested policies fail the turn).
-- **[src/host-runtime/](../../src/host-runtime/) (shared runtime helpers)**: Implements install/version checks (`lifecycle.mjs`), protocol handshake probes (`probe.mjs`), subprocess management (`subprocess.mjs`), and external wake driver registration (`wake-drivers.mjs`). `connectionProbe` checks CLI availability and handshake status only—it does not modify static member capabilities.
-- **[src/member/](../../src/member/) (four isolated member adapters)**: `codex/`, `claude/`, `dsh/`, and `zcode/` live in separate directories with zero cross-imports. Codex splits `communication` and `project` into separate thread domains; Claude Code uses a single app-level connection with no wake driver; DSH uses headless resume; ZCode uses `app-server`. Skill directories use copied directories for Codex, Claude, and WorkBuddy, and a shared directory for DSH and ZCode.
+- **[src/host-core/](../../src/host-core/) (zero-I/O pure contracts & decisions)**: `capabilities.mjs` declares the 13 boolean capability bits and 6-dimension runtime capability contract; `events.mjs` defines the standardized `HostEvent` union; `transitions.mjs` evaluates session configuration transitions purely; `version-gate.mjs` checks SemVer CLI compatibility; `policy-core.mjs`, `catalog.mjs`, `execution.mjs`, and `capability-routing.mjs` hold cross-host policy normalization and capability routing (**member hosts perform no runtime capability probing**).
+- **[src/host-runtime/](../../src/host-runtime/) (control/execution plane & shared transports)**: `registry.mjs` provides `HostRegistry` and `wrapLegacyHost` (`LegacyHostBridge` for external `spec.module` adapters); `session-manager.mjs` handles two-stage forced stop escalation and session pooling; `monitor.mjs` centralizes CLI discovery, version gating, single-flight connection probes, and 6-dimension capability snapshots; `event-ingestor.mjs` ingests `HostEvent` streams and enforces pre-`accepted` session staging; `transports/` houses `json-rpc-stdio.mjs`, `stream-cli.mjs`, `subprocess.mjs`, `mcp-config.mjs`, and `browser-mcp-probe.mjs`. `lifecycle.mjs`, `probe.mjs`, and `wake-drivers.mjs` coordinate installation, handshakes, and wake registration, while [src/hosts/](../../src/hosts/) retains thin compatibility shims.
+- **[src/drivers/](../../src/drivers/) (single-source self-contained drivers)**: `codex/`, `claude/`, `dsh/`, `zcode/`, and `workbuddy/` live in self-contained directories registered in [drivers/index.mjs](../../src/drivers/index.mjs) (`BUILTIN_DRIVERS` and `HOST_DEFINITIONS`). Codex splits `communication` and `project` into separate thread domains; Claude Code CLI supports `claude -p --resume` active wake while Claude Desktop stays a single app-level connection with no wake driver; DSH uses headless resume; ZCode uses `app-server`. Skill directories use copied directories for Codex, Claude, and WorkBuddy, and a shared directory for DSH and ZCode.
 
-> Distinguish the two capability models: **member hosts** do no runtime capability probing ([capabilities.mjs](../../src/hosts/capabilities.mjs)), whereas **External controllers** require the intersection of adapter declarations and connection-time probes ([control-capabilities.mjs](../../src/control-capabilities.mjs)).
+> Distinguish the two capability models: **member hosts** do no runtime capability probing ([capabilities.mjs](../../src/host-core/capabilities.mjs)), whereas **External controllers** require the intersection of adapter declarations and connection-time probes ([control-capabilities.mjs](../../src/control-capabilities.mjs)).
 
 ## Install Checks & Connection Probes
 
 | Method | Question Answered |
 | --- | --- |
-| `checkStatus()` | Whether an installed, runnable command was found (also used by install flows) |
+| `checkStatus()` | Whether an installed, runnable command was found and passes version gates (also used by install flows) |
 | `probeConnection()` | Whether the adapter protocol can communicate with the host (drives available / unavailable / missing UI state) |
 | `connectionStatus()` | Latest probe result or in-progress status |
 | `cancelProbe()` | Cancels and cleans up probe child processes owned by the adapter |
 | `listModels({ signal })` | Returns normalized model catalog entries with caching |
 
-Probes never send model prompts. Codex initializes `app-server` and reads its catalog; Claude runs its control init handshake; DSH uses a temporary overlay with task executors explicitly disabled; ZCode runs `app-server` startup handshake and lists sessions. Timeouts, cancellation, output caps, and cleanup live in [probe.mjs](../../src/host-runtime/probe.mjs).
+Probes never send model prompts. Codex initializes `app-server` and reads its catalog; Claude runs its control init handshake; DSH uses a temporary overlay with task executors explicitly disabled; ZCode runs `app-server` startup handshake and lists sessions. Timeouts, cancellation, output caps, and cleanup live in [probe.mjs](../../src/host-runtime/probe.mjs) and [transports/](../../src/host-runtime/transports/).
 
 Protocols depend on host versions. A passing probe does not prove account quota, online inference, or that the next turn will succeed; runtime host errors are surfaced to the user without auto-login, config edits, or silent business-message replay.
 
 ## ZCode Desktop App Launch & Layout Compatibility
 
-ZCode controller wake, member execution, and model catalog probes all speak `zcode.cjs app-server --stdio` (ZCode Protocol in [zcode/protocol.mjs](../../src/member/zcode/protocol.mjs), launch resolution in `resolveZcodeLaunch` inside [zcode/wake.mjs](../../src/member/zcode/wake.mjs)). Desktop app updates change the embedded CLI's directory layout and Electron restrictions, which the adapter handles automatically:
+ZCode controller wake, member execution, and model catalog probes all speak `zcode.cjs app-server --stdio` (ZCode Protocol in [zcode/protocol.mjs](../../src/drivers/zcode/protocol.mjs) atop `json-rpc-stdio.mjs`, launch resolution in `resolveZcodeLaunch` inside [zcode/wake.mjs](../../src/drivers/zcode/wake.mjs)). Desktop app updates change the embedded CLI's directory layout and Electron restrictions, which the adapter handles automatically:
 
 - **Layout detection**: `detectZcodeLayout(appRoot)` distinguishes older `Resources/glm/provider/` from newer `Resources/config/provider/` layouts.
 - **Legacy layout**: Launches with the Electron binary + `ELECTRON_RUN_AS_NODE=1`.
@@ -84,13 +84,13 @@ After upgrading a ZCode desktop installation, verify handshake compatibility (`s
 
 ## DSH Model Discovery & API Key Injection
 
-DSH discovers models through a headless profile catalog probe ([dsh/model-catalog.mjs](../../src/member/dsh/model-catalog.mjs)). Because headless one-shot turns disable the credential service, discovery relies on `DEEPSEEK_API_KEY`; without it, `llm.listModels()` returns empty arrays and member turns also fail.
+DSH discovers models through a headless profile catalog probe ([dsh/model-catalog.mjs](../../src/drivers/dsh/model-catalog.mjs)). Because headless one-shot turns disable the credential service, discovery relies on `DEEPSEEK_API_KEY`; without it, `llm.listModels()` returns empty arrays and member turns also fail.
 
-[dsh/credentials.mjs](../../src/member/dsh/credentials.mjs) reads `~/.dsh/.credentials.yaml` locally before spawning DSH subprocesses whenever `DEEPSEEK_API_KEY` is unset (preserving existing env vars and never printing secrets). Both catalog probes and member turns use this path. **Because the running service loads code at startup, restart the service after upgrading.**
+[dsh/credentials.mjs](../../src/drivers/dsh/credentials.mjs) reads `~/.dsh/.credentials.yaml` locally before spawning DSH subprocesses whenever `DEEPSEEK_API_KEY` is unset (preserving existing env vars and never printing secrets). Both catalog probes and member turns use this path. **Because the running service loads code at startup, restart the service after upgrading.**
 
 ## Writing a New Adapter
 
-Configure `{ "module": "/absolute/path/adapter.mjs" }` exporting `createHost(options)` returning an object with `run(context)`. Reference built-in adapters rather than concatenating final strings only.
+Configure `{ "module": "/absolute/path/adapter.mjs" }` exporting `createHost(options)` returning an object with `runTurn(context)` (or legacy `run(context)`, automatically bridged via `wrapLegacyHost` in [registry.mjs](../../src/host-runtime/registry.mjs)). Reference built-in drivers rather than concatenating final strings only.
 
 Adapters should handle:
 
@@ -101,6 +101,6 @@ Adapters should handle:
 - Optional `executionCapabilities`: declaring actual file read, workspace write, shell, and path-boundary capabilities under a given policy and shell toggle (never mark a member writable without path boundaries).
 - Optional active wake driver: environment fingerprinting and live session injection; hosts without one stay explicitly pull-only.
 
-Key files: [definitions.mjs](../../src/hosts/definitions.mjs), [codex/index.mjs](../../src/member/codex/index.mjs), [codex/wake.mjs](../../src/member/codex/wake.mjs), [dsh/index.mjs](../../src/member/dsh/index.mjs), [dsh/wake.mjs](../../src/member/dsh/wake.mjs), [zcode/index.mjs](../../src/member/zcode/index.mjs), [zcode/wake.mjs](../../src/member/zcode/wake.mjs), [zcode/protocol.mjs](../../src/member/zcode/protocol.mjs), [wake-drivers.mjs](../../src/host-runtime/wake-drivers.mjs), [subprocess.mjs](../../src/host-runtime/subprocess.mjs), [catalog.mjs](../../src/hosts/catalog.mjs), [policies.mjs](../../src/hosts/policies.mjs).
+Key files: [drivers/index.mjs](../../src/drivers/index.mjs), [codex/index.mjs](../../src/drivers/codex/index.mjs), [codex/wake.mjs](../../src/drivers/codex/wake.mjs), [claude/index.mjs](../../src/drivers/claude/index.mjs), [claude/wake.mjs](../../src/drivers/claude/wake.mjs), [dsh/index.mjs](../../src/drivers/dsh/index.mjs), [dsh/wake.mjs](../../src/drivers/dsh/wake.mjs), [zcode/index.mjs](../../src/drivers/zcode/index.mjs), [zcode/wake.mjs](../../src/drivers/zcode/wake.mjs), [zcode/protocol.mjs](../../src/drivers/zcode/protocol.mjs), [workbuddy/index.mjs](../../src/drivers/workbuddy/index.mjs), [wake-drivers.mjs](../../src/host-runtime/wake-drivers.mjs), [subprocess.mjs](../../src/host-runtime/transports/subprocess.mjs), [catalog.mjs](../../src/host-core/catalog.mjs), [policy-core.mjs](../../src/host-core/policy-core.mjs).
 
 Model catalogs can be queried via CLI; global model policies in Settings supply defaults for newly created roles without retroactively rewriting existing members. Event views reflect only what the adapter observed, not the host's full native transcript.

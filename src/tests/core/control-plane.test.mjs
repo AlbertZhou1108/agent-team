@@ -937,9 +937,19 @@ test('Codex wake plan uses app-server queue with the MCP server reattached', () 
   });
 });
 
+test('Claude Code wake plan uses CLI resume with the MCP server config file', () => {
+  const plan = externalWakePlan({ ...binding, host: 'claude', command: '/custom/claude' }, { teamName: '团队', count: 2, workspace: '/workspace' });
+  assert.equal(plan.supported, true);
+  assert.equal(plan.command, '/custom/claude');
+  assert.equal(plan.driver, 'claude-cli-resume');
+  assert.equal(plan.threadId, 'thread-1');
+  assert.equal(plan.cwd, '/workspace');
+  assert.deepEqual(plan.mcpConfig, binding.wake_config ? JSON.parse(binding.wake_config) : null);
+});
+
 test('missing session or unsupported host stays pull-only', () => {
   assert.equal(externalWakePlan({ ...binding, session: null }, { teamName: 't', count: 1 }).supported, false);
-  assert.equal(externalWakePlan({ ...binding, host: 'claude' }, { teamName: 't', count: 1 }).supported, false);
+  assert.equal(externalWakePlan({ ...binding, host: 'workbuddy' }, { teamName: 't', count: 1 }).supported, false);
   assert.equal(externalWakePlan({ ...binding, wake_config: null }, { teamName: 't', count: 1 }).supported, false);
 });
 

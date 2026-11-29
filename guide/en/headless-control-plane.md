@@ -15,6 +15,7 @@ Implemented:
 - Top-level Codex sessions auto-bind when `CODEX_THREAD_ID` matches `CODEX_SESSION_ID`, or via `bind_client_session` called from an outer launcher on `thread.started`. Codex multi-agent child sessions differ and degrade to pull-only; `AGENT_TEAM_HOST_SESSION` declares a resumable session explicitly, and `AGENT_TEAM_DISABLE_ACTIVE_WAKE=1` disables auto-binding and clears stale sessions. The MCP shim stores reconstructable wake config to re-inject Agent Team MCP via `codex exec resume` when deliveries backlog (`control_inbox` is still required after wake).
 - Member `ask` calls in headless teams become pending decision requests; controller answers wake the requesting member as user-origin messages.
 - Codex active wake uses `app-server`'s `thread/queue/add`, marking the client binding ready only after observing a real `turn/started`.
+- Claude Code CLI active wake spawns a one-shot headless `claude -p --resume <sessionId> --output-format stream-json --verbose --permission-mode dontAsk` with an overlaid temporary `--mcp-config` for `agent_team` (preserving existing user settings and MCP servers). This applies only to CLI controllers carrying a session ID (`CLAUDE_SESSION_ID` or `connect --session`); Claude Desktop remains pull-only because desktop MCP subprocesses lack a session channel.
 - ZCode active wake uses ZCode Protocol (`zcode.cjs app-server --stdio`) `session/resume` + `session/send`, awaiting real `turn.started`/`turn.completed`. Because ZCode MCP subprocesses do not receive a session ID env var, controller sessions bind inside the session via `agent-team connect --host zcode --session "$ZCODE_SESSION_ID"`. Headless protocol sessions auto-approve allow-style permission prompts while tool boundaries remain enforced by team policy; `AGENT_TEAM_ZCODE_HOME` redirects ZCode data for isolated host verification.
 - DSH active wake needs no daemon: headless `--session-id` resumes persisted sessions (requiring an exact matching `cwd`), runs one process per wake, and injects the `agent_team` MCP server via wake overlay. Controller sessions bind inside the team workspace via `agent-team connect --host dsh --session "$DSH_SESSION_ID"`. DSH clears `DSH_*` vars in MCP subprocesses and disables the credential service in one-shot headless turns, so API keys must come from the launch environment; skills use the shared `~/.agents/skills` entry (`~/.dsh/skills/agent-team` is reserved by DSH's built-in plugin).
 - New headless teams start in provisioning and reject work dispatch until active wake is verified (or the user explicitly accepts binding-level pull-only).
@@ -27,7 +28,7 @@ Implemented:
 
 Not yet implemented:
 
-- Active wake drivers for all hosts: Codex, ZCode, and DSH register active wake; Claude Code and WorkBuddy remain persistent pull-only until native injection is implemented.
+- Active wake drivers for all hosts: Codex, Claude Code CLI, ZCode, and DSH register active wake; Claude Desktop (no session channel) and WorkBuddy remain persistent pull-only.
 - Multi-controller handoff, remote connections, and full native TUI embedding.
 
 ## Product Boundaries
@@ -127,6 +128,6 @@ First-party UIs render decision requests as interaction cards, though cards are 
 
 - Control protocol version `1`; persisted schema version `18` in the `headless` baseline (current source schema is `22`). Step-by-step upgrades preserve data; older binaries cannot open newer schemas.
 - Contract tests cover external controllers, deliveries, decisions, capability intersections, workspace boundaries, protocol degradation, dual-binding single-writer seats, and archive pause (with the first five also verified on real Codex/Claude/DSH/ZCode/MCP environments).
-- Active wake has live evidence on Codex, DSH, and ZCode; Codex multi-agent child sessions, Claude Code, and WorkBuddy stay pull-only.
+- Active wake has live evidence on Codex, Claude Code CLI, DSH, and ZCode; Codex multi-agent child sessions, Claude Desktop, and WorkBuddy stay pull-only.
 - Codex active wake turns use a `read-only` sandbox; ZCode and DSH follow their own session/headless permission paths without bypassing team policy or host sandboxes.
 - Strictly local only; remote deployment, concurrent multi-controller writes, full native TUI embedding, and Panel Agent / External controller parity remain out of scope.

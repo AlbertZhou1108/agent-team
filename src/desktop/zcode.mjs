@@ -8,7 +8,7 @@
 //
 // 桌面 MCP 配置源与成员适配器同一份:~/.zcode/cli/config.json 的
 // mcp.servers(stdio 形状一致,2026-11-20 实机核对)。引擎是 bundle 内的
-// glm/zcode.cjs,启动与 provider 配置布局由 member/zcode/wake.mjs 的
+// glm/zcode.cjs,启动与 provider 配置布局由 drivers/zcode/wake.mjs 的
 // resolveZcodeLaunch 兼容(legacy 直启 / modern 复制入口到兼容目录)。
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,9 +21,9 @@ import { disableBinding } from '../aggregates/external-control.mjs';
 import { restrictPrivateFile } from '../private-permissions.mjs';
 import { writeDesktopHostSpec } from './member-hosts.mjs';
 import { CONTROL_MCP_NAME, desktopControlMcpSpec } from './mcp-spec.mjs';
-import { createZcodeProtocol, headlessInteractionReply } from '../member/zcode/protocol.mjs';
-import { isolatedHomeEnv, resolveZcodeLaunch } from '../member/zcode/wake.mjs';
-import { trustAgentTeamServer } from '../member/zcode/index.mjs';
+import { createZcodeProtocol, headlessInteractionReply } from '../drivers/zcode/protocol.mjs';
+import { isolatedHomeEnv, resolveZcodeLaunch } from '../drivers/zcode/wake.mjs';
+import { trustAgentTeamServer } from '../drivers/zcode/index.mjs';
 
 /** cliPath 指向 <root>/src/cli.mjs。 */
 export function zcodeDesktopCliPath(cliPath = fileURLToPath(new URL('../cli.mjs', import.meta.url))) {

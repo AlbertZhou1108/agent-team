@@ -1,4 +1,4 @@
-import { sandboxMode } from '../../hosts/policies.mjs';
+import { sandboxMode } from '../../host-core/policy-core.mjs';
 
 // A host-side DSH plugin, loaded through an invocation-only overlay. No user profile edits.
 export const inject = ['tools', 'agents', 'sandboxPolicy', 'approval'];

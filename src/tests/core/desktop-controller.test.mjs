@@ -16,7 +16,7 @@ import { installCodexDesktopIntegration } from '../../desktop/codex.mjs';
 import { detectDesktopApplications, installDesktopIntegration, DESKTOP_DEFINITIONS, claudeEngineCandidates, defaultClaudeConfigDir, desktopDetectionContext, parseWindowsMsixRegistryOutput, readAsarPackageVersion, readBundleVersion, zcodeDesktopLaunchCommand } from '../../desktop/index.mjs';
 import { DESKTOP_HOSTS_FILE, readDesktopHostSpecs, removeDesktopHostSpec, writeDesktopHostSpec } from '../../desktop/member-hosts.mjs';
 import { handleRpc, loadHosts } from '../../server.mjs';
-import { isolatedHomeEnv, resolveZcodeLaunch, zcodeAppPaths } from '../../member/zcode/wake.mjs';
+import { isolatedHomeEnv, resolveZcodeLaunch, zcodeAppPaths } from '../../drivers/zcode/wake.mjs';
 import { launchEnvironment } from '../../launcher.mjs';
 import { windowsPrivateAclArgs } from '../../private-permissions.mjs';
 import { spawnHost } from '../../host-runtime/subprocess.mjs';

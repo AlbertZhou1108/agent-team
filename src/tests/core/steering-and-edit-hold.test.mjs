@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../../server.mjs';
-import { createCodexHost } from '../../member/codex/index.mjs';
+import { createCodexHost } from '../../drivers/codex/index.mjs';
 import { createTestGroup } from '../support/fixture.mjs';
 import { homeWorkbench } from '../../productivity.mjs';
 

@@ -2,16 +2,26 @@
  * 桌面宿主域 API 类型:宿主连接状态与桌面应用检测/校验/安装结果。
  */
 
+export interface HostCapabilitiesSummary {
+  toolApprovalSupported: boolean;
+  toolApprovalReason: string | null;
+  toolApprovalDetail?: string;
+  browserMode?: 'native' | 'mcp' | 'unsupported';
+  browserDetail?: string;
+  worktreeSupported?: boolean;
+  worktreeDetail?: string;
+}
+
 export interface HostStatus {
   name: string;
   status: 'available' | 'missing' | 'error' | 'checking' | 'unchecked';
   reason?: string;
+  version?: string;
+  versionStatus?: 'ok' | 'warn' | 'unsupported' | 'unknown';
+  versionWarning?: string | null;
   installing?: boolean;
   installation?: { phase: 'checking' | 'installing' | 'verifying' | 'completed' | 'failed'; reason?: string };
-  capabilities?: {
-    toolApprovalSupported: boolean;
-    toolApprovalReason: string | null;
-  };
+  capabilities?: HostCapabilitiesSummary;
 }
 
 /** 桌面应用集成的用户可见结论:一行一个应用,诊断细节按检查项展开。 */

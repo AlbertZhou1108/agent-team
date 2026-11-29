@@ -30,6 +30,8 @@ export interface ModelState {
   currentReasoningEffort: ModelSummary | null;
 }
 
+import type { HostCapabilitiesSummary } from './desktop';
+
 export interface CatalogReasoningEffort {
   id: string;
   label: string;
@@ -66,6 +68,7 @@ export interface ModelCatalogResponse {
     host: string;
     ok: boolean;
     catalog?: HostModelCatalog;
+    capabilities?: HostCapabilitiesSummary;
     error?: string;
   }>;
 }

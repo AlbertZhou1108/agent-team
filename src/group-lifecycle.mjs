@@ -10,7 +10,7 @@ import * as readState from './aggregates/read-state.mjs';
 import * as panelAgg from './aggregates/panel.mjs';
 import { normalizeMemberPolicyPatch } from './hosts/capability-routing.mjs';
 import { normalizeApprovalMode } from './core/approval-decisions.mjs';
-import { normalizeWorkflowTemplateId } from './hosts/workflow-templates.mjs';
+import { normalizeWorkflowTemplateId } from './workspace/workflow-templates.mjs';
 import {
   assertWorktreeMemberEligible,
   inspectGitRepoForWorktree,
@@ -19,7 +19,7 @@ import {
   normalizeWorkspaceMode,
   provisionMemberWorktrees,
   removeMemberWorktree as gitRemoveMemberWorktree,
-} from './hosts/worktree.mjs';
+} from './workspace/worktree.mjs';
 import {
   assertCheckpointObjectsValid,
   assertIsolatedLinkedWorktree,
@@ -32,7 +32,7 @@ import {
   inspectGitReviewFile as gitInspectReviewFile,
   memberCheckpointRefPrefix,
   restoreWorktreeSnapshot,
-} from './hosts/worktree-checkpoints.mjs';
+} from './workspace/worktree-checkpoints.mjs';
 
 // 团队生命周期:创建/删除、成员增删、归档恢复、控制者切换与任务面板。
 // 本模块不反向依赖 Bus;跨职责调用经 bus 引用。

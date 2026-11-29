@@ -1,6 +1,6 @@
 import { createStreamRoute } from './shared.mjs';
-import { listWorkflowTemplates } from '../../hosts/workflow-templates.mjs';
-import { previewGroupTextFile } from '../../hosts/file-preview.mjs';
+import { listWorkflowTemplates } from '../../workspace/workflow-templates.mjs';
+import { previewGroupTextFile } from '../../workspace/file-preview.mjs';
 
 // 消息列表统一带上产出它的回合:一个回合可以产出多条消息,前端据此让行内
 // 执行轨迹只渲染一份。用户/系统消息没有回合,列为 null。

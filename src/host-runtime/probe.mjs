@@ -1,6 +1,8 @@
-import { version } from '../version.mjs';
 import { createInterface } from 'node:readline';
-import { spawnHost, stopHost } from './subprocess.mjs';
+import { spawnHost, stopHost } from './transports/subprocess.mjs';
+
+export { probeCodex } from '../drivers/codex/probe.mjs';
+export { initializeClaude, probeClaude } from '../drivers/claude/probe.mjs';
 
 // A probe owns its process. Completion (including cancellation) always waits for teardown.
 export async function exchange(command, args, { initial, receive, signal, timeout = 20000, cwd, env, waitForExit = false } = {}) {
@@ -49,51 +51,6 @@ export async function exchange(command, args, { initial, receive, signal, timeou
   if (cleanupFailure) throw new Error('无法确认检测进程已停止', { cause: cleanupFailure });
   if (failure) throw failure;
   return value;
-}
-
-export function probeCodex(command, options = {}) {
-  return exchange(command, ['app-server', '--stdio'], {
-    ...options,
-    initial: { id: 1, method: 'initialize', params: { clientInfo: { name: 'agent-team-probe', version }, capabilities: {} } },
-    receive(line, send) {
-      const row = JSON.parse(line);
-      if (row.id === 1) {
-        if (row.error || !row.result) throw new Error(row.error?.message || 'Codex 初始化响应无效');
-        send({ method: 'initialized' });
-        send({ id: 2, method: 'model/list', params: { limit: 100, includeHidden: false } });
-      }
-      if (row.id === 2) {
-        if (row.error || !Array.isArray(row.result?.data) || !row.result.data.length) throw new Error(row.error?.message || 'Codex 模型响应无效');
-        return { connected: true };
-      }
-    },
-  });
-}
-
-export function initializeClaude(command, { configDirectory, ...options } = {}) {
-  return exchange(command, [
-    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-    '--setting-sources', 'user', '--settings', JSON.stringify({ disableAllHooks: true }),
-    '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: {} }),
-    '--tools', '', '--permission-mode', 'dontAsk', '--no-session-persistence',
-  ], {
-    ...options,
-    env: { ...process.env, ...(configDirectory ? { CLAUDE_CONFIG_DIR: configDirectory } : {}) },
-    initial: { type: 'control_request', request_id: 'agent-team-probe', request: { subtype: 'initialize' } },
-    receive(line) {
-      const row = JSON.parse(line);
-      if (row.type === 'assistant') throw new Error('检测收到意外模型消息');
-      if (row.type !== 'control_response' || row.response?.request_id !== 'agent-team-probe') return;
-      if (row.response.subtype !== 'success') throw new Error(row.response.error || 'Claude 初始化失败');
-      return row.response.response ?? {};
-    },
-  });
-}
-
-export async function probeClaude(command, options = {}) {
-  const initialized = await initializeClaude(command, options);
-  if (!Array.isArray(initialized.models) || !initialized.models.length) throw new Error('Claude 未提供可用模型目录，请检查宿主版本与配置');
-  return { connected: true };
 }
 
 export function connectionProbe(lifecycle, probe) {

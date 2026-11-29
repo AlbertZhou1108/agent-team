@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, chmodSync, rmSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { wakeCodexAppServer } from '../../member/codex/wake.mjs';
-import { dshWakeFingerprint, wakeDshSession } from '../../member/dsh/wake.mjs';
-import { resolveZcodeLaunch, wakeZcodeAppServer, detectZcodeLayout, prepareZcodeEntry, zcodeAppPaths, zcodePersonalProviderConfigPath } from '../../member/zcode/wake.mjs';
+import { wakeCodexAppServer } from '../../drivers/codex/wake.mjs';
+import { claudeWakeFingerprint, wakeClaudeSession } from '../../drivers/claude/wake.mjs';
+import { dshWakeFingerprint, wakeDshSession } from '../../drivers/dsh/wake.mjs';
+import { resolveZcodeLaunch, wakeZcodeAppServer, detectZcodeLayout, prepareZcodeEntry, zcodeAppPaths, zcodePersonalProviderConfigPath } from '../../drivers/zcode/wake.mjs';
 
 describe('codex-wake', () => {
 function fixture(t, source) {
@@ -370,5 +371,101 @@ test('prepareZcodeEntry is idempotent and migrates provider config', t => {
   assert.ok(existsSync(first));
   assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), {});
   assert.equal(prepareZcodeEntry(app), first);
+});
+});
+
+describe('claude-wake', () => {
+function fixture(t, source) {
+  const directory = mkdtempSync(join(tmpdir(), 'claude-wake-'));
+  const file = join(directory, 'fixture.mjs');
+  writeFileSync(file, `#!/usr/bin/env node\n${source}`);
+  chmodSync(file, 0o700);
+  const command = process.platform === 'win32' ? join(directory, 'fixture.cmd') : file;
+  if (process.platform === 'win32') writeFileSync(command, `@echo off\r\n"${process.execPath}" "%~dp0fixture.mjs" %*\r\n`);
+  t.after(() => { try { rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* 清理失败不影响结论(Windows 句柄/杀软) */ } });
+  return command;
+}
+
+test('Claude Code active wake resumes the session with overlaid agent_team MCP config', async t => {
+  const command = fixture(t, `
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const argv = process.argv.slice(2);
+assert.ok(argv.includes('-p'));
+assert.equal(argv[argv.indexOf('--resume') + 1], 'sess-claude-1');
+assert.equal(argv[argv.indexOf('--output-format') + 1], 'stream-json');
+assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'dontAsk');
+assert.equal(argv[argv.indexOf('--allowedTools') + 1], 'mcp__agent_team__*');
+assert.ok(!argv.includes('--strict-mcp-config'), 'wake should preserve user MCP config');
+const mcpFile = argv[argv.indexOf('--mcp-config') + 1];
+const mcpConfig = JSON.parse(readFileSync(mcpFile, 'utf8'));
+assert.equal(mcpConfig.mcpServers.agent_team.command, '/tmp/agent-team-node');
+assert.deepEqual(mcpConfig.mcpServers.agent_team.args, ['/tmp/agent-team.mjs', 'mcp']);
+assert.equal(argv[argv.length - 2], '--');
+assert.equal(argv[argv.length - 1], '请领取 Agent Team 事件');
+console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sess-claude-1' }));
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: 'sess-claude-1', result: '已领取' }));
+`);
+  const result = await wakeClaudeSession({
+    command,
+    threadId: 'sess-claude-1',
+    text: '请领取 Agent Team 事件',
+    cwd: process.cwd(),
+    mcpConfig: {
+      command: '/tmp/agent-team-node',
+      args: ['/tmp/agent-team.mjs', 'mcp'],
+      env: { AGENT_TEAM_CLIENT_KEY: 'redacted' },
+    },
+  });
+  assert.equal(result.supported, true);
+  assert.equal(result.state, 'started');
+  assert.equal(result.mode, 'claude');
+  assert.equal(result.sessionId, 'sess-claude-1');
+  assert.equal(result.response, '已领取');
+  assert.match(result.fingerprint, /^[0-9a-f]{64}$/);
+});
+
+test('Claude Code active wake surfaces missing session errors cleanly', async t => {
+  const command = fixture(t, `
+console.log(JSON.stringify({
+  type: 'result',
+  subtype: 'error_during_execution',
+  is_error: true,
+  session_id: 'sess-404',
+  errors: ['No conversation found with session ID: sess-404'],
+}));
+process.exit(1);
+`);
+  const result = await wakeClaudeSession({ command, threadId: 'sess-404', text: '唤醒' });
+  assert.equal(result.supported, true);
+  assert.equal(result.state, 'failed');
+  assert.equal(result.mode, 'claude');
+  assert.match(result.reason, /No conversation found with session ID/);
+});
+
+test('Claude Code active wake fails on non-success result subtype', async t => {
+  const command = fixture(t, `
+console.log(JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: false, session_id: 'sess-1' }));
+`);
+  const result = await wakeClaudeSession({ command, threadId: 'sess-1', text: '唤醒' });
+  assert.equal(result.state, 'failed');
+  assert.match(result.reason, /error_max_turns/);
+});
+
+test('Claude wake fingerprint tracks CLAUDE_CONFIG_DIR settings.json', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'claude-wake-fp-'));
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  t.after(() => {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved;
+    try { rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* 清理失败不影响结论(Windows 句柄/杀软) */ }
+  });
+  process.env.CLAUDE_CONFIG_DIR = directory;
+  const mcpConfig = { command: '/tmp/n', args: [], env: {} };
+  const base = claudeWakeFingerprint({ command: 'claude', threadId: 'sess-1', mcpConfig });
+  writeFileSync(join(directory, 'settings.json'), JSON.stringify({ model: 'sonnet' }));
+  const changed = claudeWakeFingerprint({ command: 'claude', threadId: 'sess-1', mcpConfig });
+  assert.notEqual(base, changed);
+  assert.equal(claudeWakeFingerprint({ command: 'claude', threadId: 'sess-1', mcpConfig }), changed);
 });
 });

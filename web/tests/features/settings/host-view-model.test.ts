@@ -110,10 +110,22 @@ describe('host view model', () => {
     expect(facts['内置引擎']).toBe('0.169.1');
   });
 
-  it('aggregates objective host runtime capabilities including tool approval support', () => {
+  it('aggregates objective host runtime capabilities from backend metadata without hardcoded fallback tables', () => {
     const codexCaps = detailRuntimeCapabilities(
       'codex',
-      { name: 'codex', status: 'available', capabilities: { toolApprovalSupported: true, toolApprovalReason: 'on-request RPC' } },
+      {
+        name: 'codex',
+        status: 'available',
+        capabilities: {
+          toolApprovalSupported: true,
+          toolApprovalReason: null,
+          toolApprovalDetail: 'on-request RPC',
+          browserMode: 'native',
+          browserDetail: '原生浏览器工具',
+          worktreeSupported: true,
+          worktreeDetail: '受管 worktree',
+        },
+      },
       {
         version: 1,
         host: 'codex',
@@ -127,26 +139,38 @@ describe('host view model', () => {
     expect(byKey.modalities).toMatchObject({ value: '支持图片', state: 'supported' });
     expect(byKey.context).toMatchObject({ value: '256K', state: 'supported' });
     expect(byKey.reasoning).toMatchObject({ value: '2 档可用', state: 'supported' });
+    expect(byKey.browser).toMatchObject({ value: '原生支持', state: 'supported', detail: '原生浏览器工具' });
+    expect(byKey.worktree).toMatchObject({ value: '支持', state: 'supported', detail: '受管 worktree' });
     expect(byKey.tool_approval).toMatchObject({ value: '支持', state: 'supported', detail: 'on-request RPC' });
 
     const dshCaps = detailRuntimeCapabilities(
       'dsh',
-      { name: 'dsh', status: 'available', capabilities: { toolApprovalSupported: false, toolApprovalReason: '不支持逐次审批' } },
+      {
+        name: 'dsh',
+        status: 'available',
+        capabilities: {
+          toolApprovalSupported: false,
+          toolApprovalReason: '不支持逐次审批',
+          browserMode: 'mcp',
+          worktreeSupported: true,
+        },
+      },
     );
     const dshApproval = dshCaps.find(item => item.key === 'tool_approval');
     expect(dshApproval).toMatchObject({ value: '不支持', state: 'unsupported', detail: '不支持逐次审批' });
+    expect(dshCaps.find(item => item.key === 'browser')).toMatchObject({ value: '依赖 MCP', state: 'limited' });
     expect(runtimeCapabilityVariant('supported')).toBe('success');
     expect(runtimeCapabilityVariant('limited')).toBe('warning');
     expect(runtimeCapabilityVariant('unsupported')).toBe('secondary');
 
-    const fallbackCodex = detailRuntimeCapabilities('codex', { name: 'codex', status: 'available' });
-    expect(fallbackCodex.find(item => item.key === 'tool_approval')).toMatchObject({
-      value: '支持',
-      detail: '支持 App-Server JSON-RPC untrusted 策略拦截 Shell 与文件写入。',
-    });
-    expect(hostSupportsToolApproval('codex')).toBe(true);
-    expect(hostSupportsToolApproval('claude')).toBe(true);
-    expect(hostSupportsToolApproval('dsh')).toBe(false);
-    expect(hostSupportsToolApproval('zcode')).toBe(false);
+    const unsynced = detailRuntimeCapabilities('codex', { name: 'codex', status: 'available' });
+    expect(unsynced.find(item => item.key === 'browser')).toMatchObject({ value: '未同步', state: 'unknown' });
+    expect(unsynced.find(item => item.key === 'worktree')).toMatchObject({ value: '未同步', state: 'unknown' });
+    expect(unsynced.find(item => item.key === 'tool_approval')).toMatchObject({ value: '未同步', state: 'unknown' });
+
+    expect(hostSupportsToolApproval({ capabilities: { toolApprovalSupported: true, toolApprovalReason: null } })).toBe(true);
+    expect(hostSupportsToolApproval({ capabilities: { toolApprovalSupported: false, toolApprovalReason: 'static' } })).toBe(false);
+    expect(hostSupportsToolApproval({ toolApprovalSupported: true, toolApprovalReason: null })).toBe(true);
+    expect(hostSupportsToolApproval(null)).toBe(false);
   });
 });

@@ -18,7 +18,7 @@ npm start -- connect --data /你的框架数据目录 \
 
 `--workspace` 是可创建团队的根目录；当前连接默认允许 communication/read-only/workspace-write，但每次 `team_create` 仍要显式选择策略。外部主控不能指定该根目录之外的团队工作区。
 
-外宿主 Skill 应在会话开始时调用 `control_protocol`；需要领取成员回复或决策请求时调用 `control_inbox`。MCP shim 只有在宿主 thread 可确认时才会自动记录 Codex session：顶层会话的 `CODEX_THREAD_ID` 与 `CODEX_SESSION_ID` 相同；Codex multi-agent 子会话两者不同，不自动绑定唤醒 session，保持 pull-only。外围启动器仍可对 `thread.started` 调用受凭据保护的 `bind_client_session`；显式设置 `AGENT_TEAM_HOST_SESSION` 可声明可恢复 session，`AGENT_TEAM_DISABLE_ACTIVE_WAKE=1` 可禁止自动绑定并清理旧 session。Codex、DSH、ZCode 注册了主动唤醒驱动；Claude Code 与 WorkBuddy 当前采用持久收件箱，不承诺主动唤醒。
+外宿主 Skill 应在会话开始时调用 `control_protocol`；需要领取成员回复或决策请求时调用 `control_inbox`。MCP shim 只有在宿主 thread 可确认时才会自动记录 Codex session：顶层会话的 `CODEX_THREAD_ID` 与 `CODEX_SESSION_ID` 相同；Codex multi-agent 子会话两者不同，不自动绑定唤醒 session，保持 pull-only。外围启动器仍可对 `thread.started` 调用受凭据保护的 `bind_client_session`；显式设置 `AGENT_TEAM_HOST_SESSION` 可声明可恢复 session，`AGENT_TEAM_DISABLE_ACTIVE_WAKE=1` 可禁止自动绑定并清理旧 session。Codex、Claude Code CLI、DSH、ZCode 注册了主动唤醒驱动；Claude Desktop 与 WorkBuddy 采用持久收件箱，不承诺主动唤醒。
 
 控制协议版本不兼容时，MCP 只暴露状态和读取工具。写操作会返回明确错误，要求更新 Skill 并新建或重连宿主会话。
 

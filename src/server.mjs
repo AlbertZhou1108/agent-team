@@ -10,7 +10,8 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Bus } from './bus.mjs';
 import { rpc } from './rpc.mjs';
-import { HOST_FACTORIES, DEFAULT_HOST_SPECS, assertHostContract } from './hosts/index.mjs';
+import { HOST_FACTORIES, DEFAULT_HOST_SPECS } from './hosts/index.mjs';
+import { wrapLegacyHost } from './host-runtime/registry.mjs';
 import { desktopApplicationStatus, detectDesktopApplications, verifyDesktopApplication, disableDesktopApplication, enableDesktopApplication, removeDesktopApplication, installDesktopIntegration, readDesktopHostSpecs } from './desktop/index.mjs';
 import { hardenPrivateDirectoryAcl, restrictPrivateDirectory, restrictPrivateFile } from './private-permissions.mjs';
 
@@ -24,14 +25,13 @@ export function socketFor(directory) {
 }
 /**
  * 按 spec 实例化成员宿主:module 指向的 createHost 优先,否则查内置适配器注册表,
- * 创建后立即按宿主契约校验。启动加载与运行期热同步共用同一套创建规则。
+ * 创建后立即按宿主契约校验并包装兼容桥。启动加载与运行期热同步共用同一套创建规则。
  */
 async function createHostFromSpec({ name, spec, directory, socketPath }) {
   const factory = spec.module ? (await import(pathToFileURL(resolve(spec.module)).href)).createHost : HOST_FACTORIES.get(spec.adapter);
   if (typeof factory !== 'function') throw new Error(`未配置宿主适配器: ${name}`);
   const host = await factory({ directory, socketPath, ...spec });
-  assertHostContract(name, host);
-  return host;
+  return wrapLegacyHost(name, host);
 }
 
 export async function loadHosts({ directory, socketPath, configFile }) {

@@ -15,6 +15,7 @@
 - 顶层 Codex 会话可通过相同的 `CODEX_THREAD_ID` / `CODEX_SESSION_ID` 自动绑定，或由外围启动器从 `thread.started` 调用 `bind_client_session`。Codex multi-agent 子会话的两值不同，不能由父级恢复，因此自动降级为 pull-only；显式 `AGENT_TEAM_HOST_SESSION` 可声明可恢复 session，`AGENT_TEAM_DISABLE_ACTIVE_WAKE=1` 可禁止自动绑定并清理旧 session，外围启动器后续显式绑定仍可恢复唤醒。MCP shim 保存可重建的唤醒配置，有积压事件时用 `codex exec resume` 重新注入 Agent Team MCP；唤醒后仍需调用 `control_inbox`。
 - 成员 `ask` 在外部主控团队中转为 pending decision request；主控答复以 user-origin 消息唤醒原成员。
 - Codex 主动唤醒使用 app-server 的 `thread/queue/add`；空闲线程会自动开始，只有收到真实 `turn/started` 才把 Client binding 标为 ready。
+- Claude Code CLI 主动唤醒使用无头一次性进程 `claude -p --resume <sessionId> --output-format stream-json --verbose --permission-mode dontAsk` 并通过临时 `--mcp-config` 叠加注入 `agent_team`（保留用户既有设置与 MCP）；仅适用于带 `CLAUDE_SESSION_ID` 或显式 `connect --session` 的 CLI 主控（Claude Desktop 应用仍因无会话通道而保持 Pull-only）。
 - ZCode 主动唤醒使用 ZCode Protocol（`zcode.cjs app-server --stdio`）的 `session/resume` + `session/send`，订阅事件流并等待真实 `turn.started`/`turn.completed`。ZCode 的 MCP 子进程不注入会话 id，主控会话在会话内执行 `agent-team connect --host zcode --session "$ZCODE_SESSION_ID"` 绑定（bash 子进程带该变量）。无头协议会话里权限审批无人可点，适配层按允许类选项自动放行；工具边界仍由群策略与框架负责。`AGENT_TEAM_ZCODE_HOME` 可把唤醒实例的 ZCode 数据目录重定向到隔离环境（真宿主验收用）。
 - DSH 主动唤醒无需常驻服务：headless profile 的 `--session-id` 会采用已持久化会话续聊（未知 id 报错、会话 cwd 必须与原会话一致），每唤醒一个进程、退出即回合结束；agent_team MCP server 经唤醒 overlay 注入，无需用户配置。主控会话在会话内执行 `agent-team connect --host dsh --session "$DSH_SESSION_ID"` 绑定，且**必须建在团队工作目录内**（resume 强校验 cwd）。DSH 的 MCP 子进程会擦除 `DSH_*` 变量，绑定的会话 id 不会回写。DSH headless 一次性回合禁用凭据服务，API key 须从启动环境注入（真宿主验收脚本从本机 credentials 存储读取）。技能走 `~/.agents/skills` 共享入口（DSH 五级技能发现覆盖 user-agents；`~/.dsh/skills/agent-team` 已被自带实验插件占用，勿做副本安装）。
 - 无头团队创建后先处于 provisioning；主动唤醒未验证时拒绝工作派单。用户可以显式接受 binding 级 Pull-only，重测成功后恢复。
@@ -29,7 +30,7 @@
 
 尚未完成：
 
-- 主动注入适配器：目前 Codex、ZCode、DSH 注册了主动唤醒驱动；Claude Code 与 WorkBuddy 保持持久收件箱拉取，直到其适配器实现正式注入能力。
+- 主动注入适配器：Codex、Claude Code CLI、ZCode、DSH 已注册主动唤醒驱动；Claude Desktop（无独立会话通道）与 WorkBuddy 保持持久收件箱拉取。
 - 多主控交接、远程连接和完整原生 TUI。
 
 ## 产品边界
@@ -141,7 +142,7 @@ Agent Team 的核心是宿主无关、无头优先的多 Agent 协作控制面�
 
 - 控制协议版本为 `1`，持久化 schema 为 `18`。旧库逐级迁移；较新 schema 不能被旧程序打开，发布说明必须注明。
 - 对外主控、外部投递、decision、能力交集、workspace 路径边界、协议降级、双 binding 单写席位和归档暂停已有契约测试；其中前五项另用真实 Codex/Claude/DSH/ZCode/MCP 环境复验。
-- Codex、DSH、ZCode 的主动唤醒具备真实回合启动证据；Codex multi-agent 子会话只能 pull-only，Claude Code 与 WorkBuddy 当前也保持 pull-only。
+- Codex、Claude Code CLI、DSH、ZCode 的主动唤醒具备真实回合启动证据；Codex multi-agent 子会话、Claude Desktop 与 WorkBuddy 保持 pull-only。
 - Codex 主动唤醒回合使用 `read-only` sandbox；ZCode、DSH 继续走各自的会话或 headless 权限路径。唤醒不得绕过群策略与宿主沙箱。
 - 服务重启后的 pending delivery 和 binding 已有契约覆盖，尚未把“真实团队在重启后继续处理”纳入本轮发布硬门禁。
 - 当前只支持严格本机连接。远程部署、多主控同时写同一团队、完整原生 TUI 嵌入、所有宿主桌面产品适配、Panel Agent 与外部主控完全对等、强制隔离托管成员原生 session 不进入当前版本。

@@ -4,6 +4,7 @@
 // 只能透过整条总线测。单独成类之后，探测行为可以脱离 Bus 单独验证。
 
 import { memberModelSummary } from '../model-policy.mjs';
+import { buildHostCapabilitiesPayload } from '../host-core/capabilities.mjs';
 import * as teamsAgg from '../aggregates/teams.mjs';
 
 const TTL_MS = 30000;
@@ -38,7 +39,11 @@ export class ModelCatalog {
               Promise.resolve().then(() => host.listModels({ signal: controller.signal })),
               new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('模型目录探测超时')); }, PROBE_TIMEOUT_MS); }),
             ]);
-            return { host: hostName, ok: true, catalog };
+            const capabilities = host.capabilitiesPayload?.() ?? buildHostCapabilitiesPayload({
+              approvalSupported: host.approvalSupported === true,
+              approvalReason: host.approvalReason ?? null,
+            });
+            return { host: hostName, ok: true, catalog, capabilities };
           } catch (error) { return { host: hostName, ok: false, error: error.message }; }
           finally { clearTimeout(timer); this.controllers.delete(hostName); }
         })().then(value => { this.catalogs.set(hostName, { created: Date.now(), value }); return value; })

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { toolsFor } from './tools/registry.mjs';
 import { CONTEXT_SCHEMA_VERSION } from './information.mjs';
 import { legacyGroupDeliveryPrompt, legacyPanelDeliveryPrompt } from './prompts.mjs';
-import { assertWorktreeUsable } from './hosts/worktree.mjs';
+import { assertWorktreeUsable } from './workspace/worktree.mjs';
 import { GRACEFUL_STOP_TIMEOUT_MS, decideOutboxConsumption, decideStopEscalation } from './core/dispatch-decisions.mjs';
 import { effectiveApprovalMode } from './core/approval-decisions.mjs';
 import * as messagesAgg from './aggregates/messages.mjs';

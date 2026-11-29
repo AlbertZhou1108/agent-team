@@ -1,6 +1,8 @@
 import { telemetryObservation } from './telemetry.mjs';
 import { modelSelectionOf } from './actors.mjs';
-import { describeDeclaredCapabilities } from './hosts/capabilities.mjs';
+import { describeDeclaredCapabilities } from './host-core/capabilities.mjs';
+import { createHostEventIngestor } from './host-runtime/event-ingestor.mjs';
+import { wrapLegacyHost } from './host-runtime/registry.mjs';
 import * as turnsAgg from './aggregates/turns.mjs';
 
 // 共享回合执行器:成员会话与 Panel 会话共用同一套回合生命周期
@@ -144,17 +146,53 @@ export class TurnExecutor {
       streamHandle.appendDelta('reasoning', delta, 'reasoning-delta', metadata);
     };
 
-    // 宿主在回合真正入队(onAccepted)前上报的 session 先暂存,避免初始化中途失败
-    // 把尚未生效的宿主 session 写死进数据库(全宿主通用保护)。
-    let inputAccepted = false;
-    let pendingSession = null;
-    let committedSession = null;
-    const commitPendingSession = () => {
-      if (pendingSession === null || pendingSession === committedSession) return;
-      const value = pendingSession;
-      committedSession = value;
-      onSession?.(turnId, value);
-    };
+    // 宿主在回合真正入队(accepted)前上报的 session 先由 HostEventIngestor 暂存,
+    // 避免初始化中途失败把尚未生效的宿主 session 写死进数据库(全宿主通用保护)。
+    const ingestor = createHostEventIngestor({
+      onAccepted: () => {
+        accepted(turnId);
+        emit(turnId, { type: 'framework.input_accepted' });
+      },
+      onNativeTurn: ref => {
+        bus.store.run('INSERT OR IGNORE INTO native_turn_refs VALUES(?,?)', turnId, String(ref));
+        if (nativeTurnEvent) emit(turnId, { type: 'framework.native_turn', ref: String(ref) });
+      },
+      onSession: value => {
+        onSession?.(turnId, value);
+      },
+      onModel: observation => emit(turnId, { type: 'framework.model', ...observation }),
+      onSelection: selection => { if (selection?.model) emit(turnId, { type: 'framework.model_selection', ...selection }); },
+      onToolCallDelta: payload => handleToolDelta?.(payload),
+      onTextDelta,
+      onReasoningDelta,
+      onPolicy: observation => {
+        if (observation.signature) onPolicy(turnId, observation.signature);
+        emit(turnId, { type: 'framework.policy', ...observation });
+      },
+      onTelemetry: observation => {
+        try {
+          bus.telemetry.record({
+            groupId: telemetry.groupId ?? conversation.group_id ?? null,
+            executorKind,
+            executorId,
+            endpointId: conversation.id,
+            sessionKey: telemetry.sessionKey,
+            turnId,
+            turnKind: telemetry.turnKind,
+            host: telemetry.host,
+            hostSessionId: ingestor.currentSession() ?? getHostSessionId(),
+            context: telemetry.context,
+            observation,
+          });
+        } catch {
+          // Telemetry is observational and must never turn a host turn into a failure.
+        }
+      },
+      onEvent: event => { if (!bus.closing) emit(turnId, event); },
+    });
+    const runtime = typeof host?.runTurn === 'function'
+      ? host
+      : wrapLegacyHost(actor?.host ?? telemetry?.host ?? 'unknown', host);
 
     const promise = Promise.resolve().then(() => {
       emit(turnId, { type: 'input', text: prompt });
@@ -172,7 +210,7 @@ export class TurnExecutor {
         // Measurement is observational and must never change the host outcome.
       }
       onStart?.(turnId);
-      return host.run({
+      return runtime.runTurn({
         endpoint: hostEndpoint,
         turnId,
         workspace,
@@ -184,58 +222,16 @@ export class TurnExecutor {
         ...(attachments ? { attachments } : {}),
         signal: abort.signal,
         modelSelection: modelSelectionOf(actor),
-        onAccepted: () => {
-          inputAccepted = true;
-          commitPendingSession();
-          accepted(turnId);
-          emit(turnId, { type: 'framework.input_accepted' });
-        },
-        onNativeTurn: ref => {
-          bus.store.run('INSERT OR IGNORE INTO native_turn_refs VALUES(?,?)', turnId, String(ref));
-          if (nativeTurnEvent) emit(turnId, { type: 'framework.native_turn', ref: String(ref) });
-        },
+        emitEvent: ingestor.ingest,
         onTool,
         onApprovalRequest,
-        onSession: value => {
-          pendingSession = value;
-          if (inputAccepted) commitPendingSession();
-        },
-        onModel: observation => emit(turnId, { type: 'framework.model', ...observation }),
-        onSelection: selection => { if (selection?.model) emit(turnId, { type: 'framework.model_selection', ...selection }); },
-        onToolCallDelta: payload => handleToolDelta?.(payload),
-        onTextDelta,
-        onReasoningDelta,
-        onPolicy: observation => {
-          if (observation.signature) onPolicy(turnId, observation.signature);
-          emit(turnId, { type: 'framework.policy', ...observation });
-        },
-        onTelemetry: observation => {
-          try {
-            bus.telemetry.record({
-              groupId: telemetry.groupId ?? conversation.group_id ?? null,
-              executorKind,
-              executorId,
-              endpointId: conversation.id,
-              sessionKey: telemetry.sessionKey,
-              turnId,
-              turnKind: telemetry.turnKind,
-              host: telemetry.host,
-              hostSessionId: pendingSession ?? getHostSessionId(),
-              context: telemetry.context,
-              observation,
-            });
-          } catch {
-            // Telemetry is observational and must never turn a host turn into a failure.
-          }
-        },
-        onEvent: event => { if (!bus.closing) emit(turnId, event); },
       });
     });
     // done 包含落库、回调与 finally；停止调用方等待完整收尾。
     const done = (async () => {
       try {
         const result = await promise;
-        commitPendingSession();
+        ingestor.flushPendingSession();
         turnsAgg.setState(bus.store, turnId, abort.signal.aborted ? 'cancelled' : 'completed');
         emit(turnId, { type: 'framework.output', text: result });
         const persistedReply = await onComplete(turnId, result, abort);

@@ -37,8 +37,9 @@ npm run dev              # 只想用浏览器开发时，仍可单独启动
 | 位置 | 内容 |
 | --- | --- |
 | `src/` | Node ESM 后端，核心业务与总线门面 |
-| `src/hosts/` 与 `src/host-runtime/` | 宿主声明/注册表/策略/静态能力，及安装/探测/唤醒公共设施 |
-| `src/member/` | 各成员宿主适配实现（`codex/`、`claude/`、`dsh/`、`zcode/`），互不 import |
+| `src/host-core/` 与 `src/host-runtime/` | 零 I/O 宿主契约/迁移/门禁与运行时注册表/监控/停机/传输底座（`transports/`） |
+| `src/drivers/` | 各内置宿主单真源驱动目录（`codex/`、`claude/`、`dsh/`、`zcode/`、`workbuddy/`） |
+| `src/workspace/` | 工作区基础设施（Worktree 隔离、存档点、只读文本预览、工作流模板） |
 | `src/aggregates/` | 核心领域写边界与不变式（`messages` / `turns` / `conversations` 等 8 个聚合） |
 | `web/` | Vue 3、TypeScript、Vite 前端，npm workspace |
 | `electron/` | 开发态桌面窗口：启动器、主进程、托盘、preload |

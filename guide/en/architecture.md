@@ -109,7 +109,8 @@ HTTP endpoints enforce Host, cross-site, method, and loopback checks, plus Origi
 | Bus Collaborators | [bus/model-catalog.mjs](../../src/bus/model-catalog.mjs) (model catalog probes), [bus/app-settings.mjs](../../src/bus/app-settings.mjs) (policy presets / themes / attachment settings), [bus/maintenance.mjs](../../src/bus/maintenance.mjs) (retention timers) |
 | Tool Surface | [tools/registry.mjs](../../src/tools/registry.mjs), [tools/dispatch.mjs](../../src/tools/dispatch.mjs), [tools/ops.mjs](../../src/tools/ops.mjs), [tools/schema.mjs](../../src/tools/schema.mjs), [tools/panel.mjs](../../src/tools/panel.mjs) |
 | HTTP Boundary | [http/routes.mjs](../../src/http/routes.mjs), [http/access.mjs](../../src/http/access.mjs), [http/directory.mjs](../../src/http/directory.mjs), [http/files.mjs](../../src/http/files.mjs) |
-| Hosts & Adapters | [hosts/](../../src/hosts/), [host-runtime/](../../src/host-runtime/), [member/](../../src/member/) |
+| Hosts & Four-Layer Drivers | [host-core/](../../src/host-core/), [host-runtime/](../../src/host-runtime/), [drivers/](../../src/drivers/), [hosts/](../../src/hosts/) (compat shims) |
+| Workspace & Checkpoints | [workspace/](../../src/workspace/) (worktree isolation, checkpoints, read-only preview, workflow templates) |
 | External Control & Capabilities | [control-plane.mjs](../../src/control-plane.mjs), [control-capabilities.mjs](../../src/control-capabilities.mjs) |
 | Storage & Aggregates | [store.mjs](../../src/store.mjs), [aggregates/](../../src/aggregates/), [archive-snapshots.mjs](../../src/archive-snapshots.mjs) |
 | Panel Sessions, Requests & Lifecycle | [panel-sessions.mjs](../../src/panel-sessions.mjs), [team-requests.mjs](../../src/team-requests.mjs), [group-lifecycle.mjs](../../src/group-lifecycle.mjs) |

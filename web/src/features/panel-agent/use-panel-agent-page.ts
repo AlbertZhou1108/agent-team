@@ -233,7 +233,11 @@ export function usePanelAgentPage() {
     () =>
       catalog.value?.hosts
         .filter((host) => host.ok && host.catalog)
-        .map((host) => ({ host: host.host, catalog: host.catalog! })) ?? [],
+        .map((host) => ({
+          host: host.host,
+          catalog: host.catalog!,
+          ...(host.capabilities ? { capabilities: host.capabilities } : {}),
+        })) ?? [],
   );
   function formFromAgent(agent: PanelAgent): PanelAgentForm {
     return {

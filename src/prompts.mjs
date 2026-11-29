@@ -3,7 +3,7 @@
 // 模型策略模板在 model-policy.mjs；单行错误文案留在抛出条件处（诊断而非提示词）。
 // 修改文案时同步检查 test/information.test.mjs 与 test/panel-agent.test.mjs 的断言。
 import { CONTEXT_SCHEMA_VERSION } from './information.mjs';
-import { workflowPromptHint } from './hosts/workflow-templates.mjs';
+import { workflowPromptHint } from './workspace/workflow-templates.mjs';
 
 const json = value => JSON.stringify(value);
 

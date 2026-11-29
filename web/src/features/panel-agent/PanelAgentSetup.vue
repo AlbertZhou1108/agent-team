@@ -75,8 +75,9 @@ const workspaceRequired = computed(() => form.value.access !== 'read-only');
 const workspaceMissing = computed(
   () => workspaceRequired.value && !form.value.workspace.trim(),
 );
+const selectedHost = computed(() => props.hosts.find((item) => item.host === form.value.host) ?? null);
 const approvalAvailable = computed(
-  () => form.value.access !== 'read-only' && hostSupportsToolApproval(form.value.host),
+  () => form.value.access !== 'read-only' && hostSupportsToolApproval(selectedHost.value),
 );
 
 

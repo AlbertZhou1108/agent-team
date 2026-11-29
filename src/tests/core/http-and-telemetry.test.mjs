@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../../server.mjs';
 import { Bus } from '../../bus.mjs';
-import { createCodexHost } from '../../member/codex/index.mjs';
+import { createCodexHost } from '../../drivers/codex/index.mjs';
 import { toolsFor } from '../../tools/registry.mjs';
 import { panelToolsFor } from '../../tools/panel.mjs';
 import { byteSize, CONTEXT_SCHEMA_VERSION, projectTurnInput } from '../../information.mjs';
@@ -14,7 +14,7 @@ import * as conversationsAgg from '../../aggregates/conversations.mjs';
 import * as turnsAgg from '../../aggregates/turns.mjs';
 import { telemetryCapabilitiesFor, telemetryObservation } from '../../telemetry.mjs';
 import { createDshHost } from '../../hosts/cli-hosts.mjs';
-import { dshSessionEventFrame, observeTextStream } from '../../member/dsh/telemetry-observer.mjs';
+import { dshSessionEventFrame, observeTextStream } from '../../drivers/dsh/telemetry-observer.mjs';
 import { insertPrincipal } from '../../aggregates/external-control.mjs';
 import { defaultPanelWorkspace, ensureDefaultPanelWorkspace } from '../../default-workspace.mjs';
 

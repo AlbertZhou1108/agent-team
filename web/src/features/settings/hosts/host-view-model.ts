@@ -1,4 +1,9 @@
-import type { DesktopApplicationStatus, HostModelCatalog, HostStatus } from '@/shared/api/raw-types';
+import type {
+  DesktopApplicationStatus,
+  HostCapabilitiesSummary,
+  HostModelCatalog,
+  HostStatus,
+} from '@/shared/api/raw-types';
 import {
   HOST_KINDS,
   HOST_LABELS,
@@ -227,29 +232,12 @@ export function runtimeCapabilityVariant(
   return 'outline';
 }
 
-const DEFAULT_APPROVAL_SUPPORT: Record<HostKind, { supported: boolean; detail: string }> = {
-  codex: {
-    supported: true,
-    detail: '支持 App-Server JSON-RPC untrusted 策略拦截 Shell 与文件写入。',
-  },
-  claude: {
-    supported: true,
-    detail: '支持 MCP permission-prompt-tool 拦截高危工具执行。',
-  },
-  dsh: {
-    supported: false,
-    detail: '该宿主依赖静态执行策略，不支持运行时逐次工具审批。',
-  },
-  zcode: {
-    supported: false,
-    detail: '该宿主依赖静态执行策略，不支持运行时逐次工具审批。',
-  },
-};
-
-export function hostSupportsToolApproval(host: string): boolean {
-  return Object.prototype.hasOwnProperty.call(DEFAULT_APPROVAL_SUPPORT, host)
-    ? DEFAULT_APPROVAL_SUPPORT[host as HostKind].supported
-    : false;
+export function hostSupportsToolApproval(
+  source?: HostCapabilitiesSummary | { capabilities?: HostCapabilitiesSummary | null } | null,
+): boolean {
+  if (!source || typeof source !== 'object') return false;
+  const caps = 'toolApprovalSupported' in source ? source : source.capabilities;
+  return Boolean(caps?.toolApprovalSupported);
 }
 
 function formatContextWindow(tokens: number): string {
@@ -260,7 +248,7 @@ function formatContextWindow(tokens: number): string {
 
 /** 集中呈现单个宿主的客观运行能力事实，仅在「宿主详情页」展示。 */
 export function detailRuntimeCapabilities(
-  kind: HostKind,
+  _kind: HostKind,
   cli?: HostStatus,
   catalog?: HostModelCatalog,
 ): HostRuntimeCapability[] {
@@ -291,28 +279,26 @@ export function detailRuntimeCapabilities(
     ? { key: 'reasoning', label: '原生推理档位', value: `${efforts.size} 档可用`, state: 'supported', detail: `支持 ${[...efforts].join(' / ')}。` }
     : { key: 'reasoning', label: '原生推理档位', value: '按模型默认', state: 'limited', detail: '由宿主默认推理配置决定，未额外暴露调节档位。' };
 
-  const browserCapability: HostRuntimeCapability = kind === 'codex'
-    ? { key: 'browser', label: '内置浏览器', value: '原生支持', state: 'supported', detail: '按成员/团队权限启用原生浏览器与 Computer Use。' }
-    : { key: 'browser', label: '内置浏览器', value: '依赖 MCP', state: 'limited', detail: '需宿主挂载可用浏览器 MCP 后才生效。' };
+  const caps = cli?.capabilities;
+  const browserCapability: HostRuntimeCapability = caps?.browserMode === 'native'
+    ? { key: 'browser', label: '内置浏览器', value: '原生支持', state: 'supported', detail: caps.browserDetail ?? '按成员/团队权限启用原生浏览器与 Computer Use。' }
+    : caps?.browserMode === 'mcp'
+      ? { key: 'browser', label: '内置浏览器', value: '依赖 MCP', state: 'limited', detail: caps.browserDetail ?? '需宿主挂载可用浏览器 MCP 后才生效。' }
+      : caps?.browserMode === 'unsupported'
+        ? { key: 'browser', label: '内置浏览器', value: '不支持', state: 'unsupported', detail: caps.browserDetail ?? '当前宿主不支持浏览器/Computer Use 工具。' }
+        : { key: 'browser', label: '内置浏览器', value: '未同步', state: 'unknown', detail: '宿主浏览器能力尚未同步。' };
 
-  const worktreeCapability: HostRuntimeCapability = {
-    key: 'worktree',
-    label: 'Worktree 隔离支持',
-    value: '支持',
-    state: 'supported',
-    detail: '支持按成员创建受管独立 Git worktree 与检查点回滚。',
-  };
+  const worktreeCapability: HostRuntimeCapability = caps?.worktreeSupported === true
+    ? { key: 'worktree', label: 'Worktree 隔离支持', value: '支持', state: 'supported', detail: caps.worktreeDetail ?? '支持按成员创建受管独立 Git worktree 与检查点回滚。' }
+    : caps?.worktreeSupported === false
+      ? { key: 'worktree', label: 'Worktree 隔离支持', value: '不支持', state: 'unsupported', detail: caps.worktreeDetail ?? '当前宿主不支持独立 Git worktree 隔离。' }
+      : { key: 'worktree', label: 'Worktree 隔离支持', value: '未同步', state: 'unknown', detail: '宿主 Worktree 隔离能力尚未同步。' };
 
-  const fallbackApproval = DEFAULT_APPROVAL_SUPPORT[kind];
-  const approvalSupported = cli?.capabilities?.toolApprovalSupported ?? fallbackApproval.supported;
-  const approvalDetail = cli?.capabilities?.toolApprovalReason ?? fallbackApproval.detail;
-  const approvalCapability: HostRuntimeCapability = {
-    key: 'tool_approval',
-    label: '运行时高危工具审批',
-    value: approvalSupported ? '支持' : '不支持',
-    state: approvalSupported ? 'supported' : 'unsupported',
-    detail: approvalDetail,
-  };
+  const approvalCapability: HostRuntimeCapability = typeof caps?.toolApprovalSupported === 'boolean'
+    ? caps.toolApprovalSupported
+      ? { key: 'tool_approval', label: '运行时高危工具审批', value: '支持', state: 'supported', detail: caps.toolApprovalDetail ?? '支持运行时高危工具审批。' }
+      : { key: 'tool_approval', label: '运行时高危工具审批', value: '不支持', state: 'unsupported', detail: caps.toolApprovalReason ?? caps.toolApprovalDetail ?? '该宿主依赖静态执行策略，不支持运行时逐次工具审批。' }
+    : { key: 'tool_approval', label: '运行时高危工具审批', value: '未同步', state: 'unknown', detail: '宿主审批能力尚未同步。' };
 
   return [
     modalityCapability,

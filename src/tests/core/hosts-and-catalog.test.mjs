@@ -9,20 +9,20 @@ import { wakeDriverFor } from '../../host-runtime/wake-drivers.mjs';
 import { telemetryCapabilitiesFor, UNIFIED_FIELDS } from '../../telemetry-capabilities.mjs';
 import { loadHosts, startServer } from '../../server.mjs';
 import { Bus } from '../../bus.mjs';
-import { createCodexHost } from '../../member/codex/index.mjs';
+import { createCodexHost } from '../../drivers/codex/index.mjs';
 import { createClaudeHost, createDshHost } from '../../hosts/cli-hosts.mjs';
-import { createZcodeHost, zcodeMcpConfig, trustAgentTeamServer, trustWorkspaceMcpServers } from '../../member/zcode/index.mjs';
+import { createZcodeHost, zcodeMcpConfig, zcodeTurnAttachments, trustAgentTeamServer, trustWorkspaceMcpServers } from '../../drivers/zcode/index.mjs';
 import { modelCatalog } from '../../hosts/catalog.mjs';
 import { rpc } from '../../rpc.mjs';
 import { CAPABILITY_IDS, CAPABILITY_GROUPS, normalizeDeclaration, hasCapability, deriveRoles, resolveCapabilities, controllerCapabilityIds, mergeDeclarations, canonicalMemberCapabilityId, canonicalMemberCapabilityIds, describeDeclaredCapabilities } from '../../hosts/capabilities.mjs';
 import { BROWSER_MCP_UNAVAILABLE_REASON, normalizeBrowserProbeResult, probeBrowserMcpServers, resolveHostCommand } from '../../hosts/browser-mcp-probe.mjs';
 import { claudeMcpAllowRule, claudeExecutionConfig, dshMcpToolPrefix } from '../../hosts/policies.mjs';
 import { claudeMcpServersConfig, summarizeHostStderr } from '../../host-runtime/process.mjs';
-import { apply as applyDshPolicy } from '../../member/dsh/policy.mjs';
+import { apply as applyDshPolicy } from '../../drivers/dsh/policy.mjs';
 import { runInNewContext } from 'node:vm';
-import { readDshApiKey, dshProcessEnv } from '../../member/dsh/credentials.mjs';
-import { runDshCatalogProbe } from '../../member/dsh/index.mjs';
-import { dshWakeEnv, wakeDshSession } from '../../member/dsh/wake.mjs';
+import { readDshApiKey, dshProcessEnv } from '../../drivers/dsh/credentials.mjs';
+import { runDshCatalogProbe } from '../../drivers/dsh/index.mjs';
+import { dshWakeEnv, wakeDshSession } from '../../drivers/dsh/wake.mjs';
 
 describe('hosts-contract', () => {
 function tempDir(t) {
@@ -101,10 +101,9 @@ test('host definitions stay in sync with every derived registry', () => {
       assert.equal(typeof definition.discoverControllerSession, 'function', `${name} session discovery`);
     }
   }
-  for (const name of ['codex', 'dsh', 'zcode']) {
+  for (const name of ['codex', 'claude', 'dsh', 'zcode']) {
     assert.ok(wakeDriverFor(name), `${name} must expose an active wake driver`);
   }
-  assert.equal(wakeDriverFor('claude'), null, 'claude stays pull-only until a wake driver lands');
   // 桌面应用类主控：没有工厂、没有唤醒驱动，只作为外部主控接入。
   assert.equal(HOST_FACTORIES.has('workbuddy'), false, 'workbuddy is not a launchable member');
   assert.equal(wakeDriverFor('workbuddy'), null, 'workbuddy has no injection channel');
@@ -458,11 +457,11 @@ test('builtin hosts declare a complete catalog and derive expected roles', () =>
   }
 });
 
-test('claude declares no wake while the other builtin hosts do', () => {
-  assert.equal(HOST_DEFINITIONS.get('claude').capabilities['session.wake'], false);
-  for (const name of ['codex', 'dsh', 'zcode']) {
+test('all four builtin CLI hosts declare wake while desktop-only workbuddy stays pull-only', () => {
+  for (const name of ['codex', 'claude', 'dsh', 'zcode']) {
     assert.equal(HOST_DEFINITIONS.get(name).capabilities['session.wake'], true, name);
   }
+  assert.equal(HOST_DEFINITIONS.get('workbuddy').capabilities['session.wake'], false);
 });
 
 test('user.notify stays false everywhere without invalidating the catalog', () => {
@@ -473,15 +472,16 @@ test('user.notify stays false everywhere without invalidating the catalog', () =
 });
 
 test('controller capability ids follow the declaration', () => {
-  for (const name of ['codex', 'dsh', 'zcode']) {
+  for (const name of ['codex', 'claude', 'dsh', 'zcode']) {
     const ids = controllerCapabilityIds(HOST_DEFINITIONS.get(name).capabilities);
     assert.ok(ids.includes('session.deliver'), name);
     assert.ok(ids.includes('session.wake'), name);
     assert.ok(ids.includes('turn.observe'), name);
   }
-  const claude = controllerCapabilityIds(HOST_DEFINITIONS.get('claude').capabilities);
-  assert.ok(claude.includes('session.deliver'));
-  assert.equal(claude.includes('session.wake'), false);
+  const workbuddy = controllerCapabilityIds(HOST_DEFINITIONS.get('workbuddy').capabilities);
+  assert.ok(workbuddy.includes('session.deliver'));
+  assert.ok(workbuddy.includes('turn.observe'));
+  assert.equal(workbuddy.includes('session.wake'), false);
   assert.deepEqual(controllerCapabilityIds(normalizeDeclaration({ 'exec.read': true })), []);
 });
 
@@ -1083,7 +1083,7 @@ test('DSH catalog waits for stdout completion and defers exit outside the write 
   const timers = [];
   const writes = [];
   const exits = [];
-  const source = readFileSync(new URL('../../member/dsh/model-catalog.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../drivers/dsh/model-catalog.mjs', import.meta.url), 'utf8');
   const apply = runInNewContext(source.replace('export const inject', 'const inject').replace('export function apply', 'function apply') + '; apply;', {
     process: { stdout: { write: (text, callback) => writes.push({ text, callback }) }, exit: code => exits.push(code) },
     setTimeout: (callback, delay) => { const timer = { callback, delay }; timers.push(timer); return timer; },
@@ -1109,13 +1109,116 @@ test('DSH catalog waits for stdout completion and defers exit outside the write 
 });
 
 test('DSH 目录探测写入 patch 的插件模块路径必须真实存在', () => {
-  const source = readFileSync(new URL('../../member/dsh/index.mjs', import.meta.url), 'utf8');
-  const base = new URL('../../member/dsh/index.mjs', import.meta.url);
+  const source = readFileSync(new URL('../../drivers/dsh/index.mjs', import.meta.url), 'utf8');
+  const base = new URL('../../drivers/dsh/index.mjs', import.meta.url);
   const refs = [...source.matchAll(/new URL\('(\.\/[^']+)'/g)].map(match => match[1]);
   assert.ok(refs.length > 0, 'index.mjs 应至少引用一个相对插件模块');
   assert.ok(source.includes("'agent-team-model-catalog'"), '目录探测应插入 agent-team 模型目录插件');
   for (const ref of refs) {
     assert.ok(existsSync(new URL(ref, base)), `引用的插件模块不存在: ${ref}`);
   }
+});
+
+test('zcodeTurnAttachments maps PNG/JPEG images and text files with strict ZCode keys', () => {
+  const mapped = zcodeTurnAttachments([
+    { id: 'a1', name: 'note.txt', mediaType: 'text/plain', size: 12, path: '/data/attachments/a1' },
+    { id: 'a2', name: 'shot.png', mediaType: 'image/png', size: 256, path: '/data/attachments/a2' },
+    { id: 'a3', name: 'photo.jpg', mediaType: 'image/jpeg', path: '/data/attachments/a3' },
+  ]);
+  assert.deepEqual(mapped, [
+    { kind: 'file', filename: 'note.txt', mimeType: 'text/plain', sizeBytes: 12, localPath: '/data/attachments/a1' },
+    { kind: 'image', filename: 'shot.png', mimeType: 'image/png', sizeBytes: 256, localPath: '/data/attachments/a2' },
+    { kind: 'image', filename: 'photo.jpg', mimeType: 'image/jpeg', localPath: '/data/attachments/a3' },
+  ]);
+  assert.throws(
+    () => zcodeTurnAttachments([{ id: 'bad', name: 'bad.bin', mediaType: 'application/octet-stream', path: '/tmp/bad' }]),
+    /ZCode 暂不支持附件类型/,
+  );
+});
+
+test('ZCode runTurn attaches structured files/images in panel mode and rejects communication attachments', async t => {
+  const captureDir = mkdtempSync(join(tmpdir(), 'zcode-att-capture-'));
+  const captureFile = join(captureDir, 'sent-payload.json');
+  const scriptFile = join(captureDir, 'zcode-stub.mjs');
+  writeFileSync(scriptFile, `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+import { writeFileSync } from 'node:fs';
+const send = value => console.log(JSON.stringify(value));
+send({ method: 'startup/storagePath', params: { path: '/tmp/zcode-attach-fixture.sqlite' } });
+createInterface({ input: process.stdin }).on('line', line => {
+  const row = JSON.parse(line);
+  if (row.method === 'startup/storagePathReady') return send({ method: 'startup/storageState', params: { sequence: 1 } });
+  if (row.method && row.method.startsWith('startup/')) return;
+  if (row.id && row.method === 'session/create') return send({ id: row.id, result: { session: { sessionId: 'sess-att-1' } } });
+  if (row.id && row.method === 'mcp/list') return send({ id: row.id, result: { statuses: { agent_team: { workspaceTrust: { trusted: true, declarationDigest: 'd1' } } } } });
+  if (row.id && row.method === 'session/send') {
+    writeFileSync(${JSON.stringify(captureFile)}, JSON.stringify(row.params));
+    send({ id: row.id, result: { accepted: true, sessionId: 'sess-att-1', stateRevision: 1 } });
+    send({ method: 'session/event', params: { sessionId: 'sess-att-1', turnId: 'turn-att-1', type: 'turn.started', payload: {} } });
+    send({ method: 'session/event', params: { sessionId: 'sess-att-1', turnId: 'turn-att-1', type: 'turn.completed', payload: { response: 'OK_ATTACH' } } });
+    return;
+  }
+  if (row.id) return send({ id: row.id, result: {} });
+});
+`);
+  chmodSync(scriptFile, 0o700);
+  const command = process.platform === 'win32' ? join(captureDir, 'zcode-stub.cmd') : scriptFile;
+  if (process.platform === 'win32') writeFileSync(command, `@echo off\r\n"${process.execPath}" "%~dp0zcode-stub.mjs" %*\r\n`);
+  t.after(() => { try { rmSync(captureDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* 清理失败不影响结论 */ } });
+  const host = createZcodeHost({ directory: captureDir, socketPath: join(captureDir, 'bus.sock'), command });
+  const attachments = [
+    { id: 'att-1', name: 'note.txt', mediaType: 'text/plain', size: 5, path: join(captureDir, 'att-1') },
+    { id: 'att-2', name: 'img.png', mediaType: 'image/png', size: 64, path: join(captureDir, 'att-2') },
+  ];
+  await assert.rejects(
+    () => host.run({
+      endpoint: { id: 'ep-comm', session: null },
+      policy: { mode: 'communication' },
+      workspace: captureDir,
+      prompt: 'hi',
+      instructions: '',
+      attachments,
+      tools: [],
+      turnId: 't-comm',
+      signal: new AbortController().signal,
+      onAccepted: () => {},
+      onSession: () => {},
+      onPolicy: () => {},
+      onModel: () => {},
+      onSelection: () => {},
+      onTextDelta: () => {},
+      onReasoningDelta: () => {},
+      onTelemetry: () => {},
+    }),
+    /当前会话模式不支持附件输入/,
+  );
+
+  const response = await host.run({
+    endpoint: { id: 'ep-panel', session: null },
+    policy: { mode: 'read-only', access: 'read-only' },
+    workspace: captureDir,
+    prompt: '',
+    instructions: '',
+    attachments,
+    tools: [],
+    turnId: 't-panel',
+    signal: new AbortController().signal,
+    onAccepted: () => {},
+    onSession: () => {},
+    onPolicy: () => {},
+    onModel: () => {},
+    onSelection: () => {},
+    onTextDelta: () => {},
+    onReasoningDelta: () => {},
+    onTelemetry: () => {},
+  });
+  assert.equal(response, 'OK_ATTACH');
+  const sent = JSON.parse(readFileSync(captureFile, 'utf8'));
+  assert.equal(sent.sessionId, 'sess-att-1');
+  assert.equal(sent.content, '请查看附件并回复。');
+  assert.deepEqual(sent.attachments, [
+    { kind: 'file', filename: 'note.txt', mimeType: 'text/plain', sizeBytes: 5, localPath: attachments[0].path },
+    { kind: 'image', filename: 'img.png', mimeType: 'image/png', sizeBytes: 64, localPath: attachments[1].path },
+  ]);
 });
 });

@@ -13,7 +13,7 @@ import * as turnsAgg from '../../aggregates/turns.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { claudeExecutionConfig, codexSandboxConfig, executionPolicy, sandboxMode } from '../../hosts/policies.mjs';
 import { writeMcpFiles } from '../../host-runtime/process.mjs';
-import { apply as applyDshPolicy } from '../../member/dsh/policy.mjs';
+import { apply as applyDshPolicy } from '../../drivers/dsh/policy.mjs';
 import { startServer } from '../../server.mjs';
 import { rpc } from '../../rpc.mjs';
 

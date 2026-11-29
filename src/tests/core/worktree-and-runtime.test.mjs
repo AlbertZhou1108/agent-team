@@ -5,9 +5,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexSandboxConfig } from '../../hosts/policies.mjs';
-import { MAX_FILE_PREVIEW_BYTES, previewGroupTextFile } from '../../hosts/file-preview.mjs';
-import { getWorkflowTemplate, listWorkflowTemplates, normalizeWorkflowTemplateId, workflowPromptHint } from '../../hosts/workflow-templates.mjs';
-import { assertWorktreeUsable, createMemberWorktree, gitCommonDirForWorktree, inspectGitRepoForWorktree, inspectMemberWorktree, mergeMemberWorktree, removeMemberWorktree, rollbackCreatedWorktrees, worktreeGitWritableRoots } from '../../hosts/worktree.mjs';
+import { MAX_FILE_PREVIEW_BYTES, previewGroupTextFile } from '../../workspace/file-preview.mjs';
+import { getWorkflowTemplate, listWorkflowTemplates, normalizeWorkflowTemplateId, workflowPromptHint } from '../../workspace/workflow-templates.mjs';
+import { assertWorktreeUsable, createMemberWorktree, gitCommonDirForWorktree, inspectGitRepoForWorktree, inspectMemberWorktree, mergeMemberWorktree, removeMemberWorktree, rollbackCreatedWorktrees, worktreeGitWritableRoots } from '../../workspace/worktree.mjs';
 import {
   assertIsolatedLinkedWorktree,
   captureWorktreeSnapshot,
@@ -17,7 +17,7 @@ import {
   inspectGitReviewFile,
   memberCheckpointRefPrefix,
   restoreWorktreeSnapshot,
-} from '../../hosts/worktree-checkpoints.mjs';
+} from '../../workspace/worktree-checkpoints.mjs';
 import { nodeRunner } from '../../runtime.mjs';
 import { mcpConfig } from '../../host-runtime/process.mjs';
 import { directText } from '../../cli.mjs';

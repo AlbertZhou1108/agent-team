@@ -1,4 +1,5 @@
 import { chooseDirectory } from '../directory.mjs';
+import { buildHostCapabilitiesPayload } from '../../host-core/capabilities.mjs';
 import { desktopApplicationStatus, detectDesktopApplications, verifyDesktopApplication, disableDesktopApplication, enableDesktopApplication, removeDesktopApplication, installDesktopIntegration } from '../../desktop/index.mjs';
 
 export function desktopRoutes(context) {
@@ -82,10 +83,10 @@ export function desktopRoutes(context) {
         { methods: ["GET"], archived: false, matches: url => (url.pathname === '/api/hosts'), handle: async () => {
                 let value;
                 value = await Promise.all([...bus.hosts].map(async ([name, host]) => {
-                    const capabilities = {
-                        toolApprovalSupported: host.approvalSupported === true,
-                        toolApprovalReason: host.approvalReason ?? (host.approvalSupported === true ? null : '该宿主依赖静态执行策略，不支持运行时逐次工具审批'),
-                    };
+                    const capabilities = host.capabilitiesPayload?.() ?? buildHostCapabilitiesPayload({
+                        approvalSupported: host.approvalSupported === true,
+                        approvalReason: host.approvalReason ?? null,
+                    });
                     try {
                         return { name, capabilities, ...await (host.checkStatus?.() ?? { status: 'error', reason: '该适配器未提供状态检查' }) };
                     }

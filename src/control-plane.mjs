@@ -20,8 +20,8 @@ import * as identity from './control/identity.mjs';
 import * as wake from './control/wake-scheduler.mjs';
 import { READ_ONLY_CONTROL_TOOLS, toolsForControlCapabilities } from './control/tools.mjs';
 import { normalizeMemberPolicyPatch } from './hosts/capability-routing.mjs';
-import { normalizeWorkflowTemplateId } from './hosts/workflow-templates.mjs';
-import { provisionMemberWorktrees } from './hosts/worktree.mjs';
+import { normalizeWorkflowTemplateId } from './workspace/workflow-templates.mjs';
+import { provisionMemberWorktrees } from './workspace/worktree.mjs';
 
 const CONTROL_GUIDE = [
   'Agent Team 是宿主无关的协作控制面。',

@@ -12,11 +12,11 @@ import { modelCatalog } from '../../hosts/catalog.mjs';
 import { ROUTING_CAPABILITY_IDS, buildCapabilityCard, capabilityRequirementError, capabilityRow, dispatchRequirements, evaluateDispatchRequirements, executionCapabilityMap, hasDispatchRequirements, mediaCapabilityRequirements, memberPolicyCeiling, memberPolicyRequest, messageRequirements, normalizeRequiredCapabilities, policyRank, projectModelCapabilities, resolveCatalogModel, teamCapabilityView } from '../../hosts/capability-routing.mjs';
 import { startServer } from '../../server.mjs';
 import { validatePanelTool } from '../../tools/panel.mjs';
-import { createCodexHost, CODEX_TRAITS } from '../../member/codex/index.mjs';
+import { createCodexHost, CODEX_TRAITS } from '../../drivers/codex/index.mjs';
 import { memberExecutionCapabilities, browserToolCapability } from '../../hosts/execution.mjs';
-import { createClaudeHost, CLAUDE_TRAITS } from '../../member/claude/index.mjs';
-import { createDshHost, DSH_TRAITS } from '../../member/dsh/index.mjs';
-import { createZcodeHost, ZCODE_TRAITS } from '../../member/zcode/index.mjs';
+import { createClaudeHost, CLAUDE_TRAITS } from '../../drivers/claude/index.mjs';
+import { createDshHost, DSH_TRAITS } from '../../drivers/dsh/index.mjs';
+import { createZcodeHost, ZCODE_TRAITS } from '../../drivers/zcode/index.mjs';
 import { execFileSync } from 'node:child_process';
 import { validateTool } from '../../tools/registry.mjs';
 
@@ -1103,7 +1103,7 @@ createInterface({ input: process.stdin }).on('line', line => {
 
 test('attachment policy helpers gate private sessions and build internal manifests', async () => {
   const { attachmentManifest, panelAttachmentsAllowed } = await import('../../hosts/policies.mjs');
-  const { codexTurnInput } = await import('../../member/codex/index.mjs');
+  const { codexTurnInput } = await import('../../drivers/codex/index.mjs');
 
   // 只有带 access 的私人策略允许附件;communication 不扩大。
   assert.equal(panelAttachmentsAllowed({ mode: 'communication', allowShell: false }), false);

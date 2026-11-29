@@ -1,4 +1,5 @@
 import type {
+  HostCapabilitiesSummary,
   HostModelCatalog,
   PanelAccess,
   PanelAgentState,
@@ -20,6 +21,7 @@ export interface PanelAgentForm {
 export interface AvailableHost {
   host: string;
   catalog: HostModelCatalog;
+  capabilities?: HostCapabilitiesSummary;
 }
 
 export type PanelTeam = PanelAgentState['teams'][number];
