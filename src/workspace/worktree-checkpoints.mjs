@@ -247,9 +247,9 @@ export function restoreWorktreeSnapshot({ repoRoot, worktreePath, refName, commi
   assertCheckpointObjectsValid({ repoRoot, refName, commitSha, treeSha, baseHeadSha });
   const currentHead = runGit(worktreePath, ['rev-parse', 'HEAD']).trim();
   if (currentHead !== baseHeadSha) {
-    runGit(worktreePath, ['reset', '--hard', baseHeadSha]);
+    runGit(worktreePath, ['-c', 'core.autocrlf=false', 'reset', '--hard', baseHeadSha]);
   }
-  runGit(worktreePath, ['read-tree', '--reset', '-u', treeSha]);
+  runGit(worktreePath, ['-c', 'core.autocrlf=false', 'read-tree', '--reset', '-u', treeSha]);
   runGit(worktreePath, ['clean', '-fd']);
   runGit(worktreePath, ['reset', '--mixed', baseHeadSha]);
   return {

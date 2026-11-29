@@ -119,8 +119,13 @@ export function createJsonRpcStdioTransport({
       send({ method, params });
     },
     request(method, params, { timeout, runtimeUnknownOnTimeout = false } = {}) {
+      if (stopped) {
+        const closedError = new Error(`${method} 请求无法发送：传输已关闭`);
+        if (runtimeUnknownOnTimeout) closedError.runtimeUnknown = true;
+        return Promise.reject(closedError);
+      }
       if (exitFailure !== null) return Promise.reject(exitFailure);
-      if (stopped || !child.stdin?.writable) {
+      if (!child.stdin?.writable) {
         const closedError = new Error(`${method} 请求无法发送：传输已关闭`);
         if (runtimeUnknownOnTimeout) closedError.runtimeUnknown = true;
         return Promise.reject(closedError);

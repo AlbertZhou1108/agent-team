@@ -421,7 +421,7 @@ describe('host-runtime transports and control plane', () => {
       args: ['-e', 'setTimeout(() => {}, 5000);'],
     });
     await transport.stop();
-    await assert.rejects(() => transport.request('ping', {}), /(?:传输已关闭|JSON-RPC 宿主退出)/);
+    await assert.rejects(() => transport.request('ping', {}), /请求无法发送：传输已关闭/);
 
     const zcode = createZcodeProtocol({
       command: process.execPath,

@@ -419,6 +419,16 @@ test('shadow ref snapshots never pollute branch log, deduplicate unchanged trees
   assert.equal(existsSync(join(wt.worktreePath, 'junk.txt')), false);
   assert.equal(Number(git(wt.worktreePath, ['rev-list', '--count', 'HEAD'])), initialLogCount);
 
+  // 5b. 模拟 Windows 默认 core.autocrlf=true，确认回滚不将 LF 文件改写为 CRLF
+  git(repo, ['config', 'core.autocrlf', 'true']);
+  writeFileSync(join(wt.worktreePath, 'README.md'), '# Dirty before autocrlf restore\n');
+  restoreWorktreeSnapshot({
+    repoRoot: repo, worktreePath: wt.worktreePath,
+    refName: cp2.refName, commitSha: cp2.commitSha, treeSha: cp2.treeSha, baseHeadSha: cp2.baseHeadSha,
+  });
+  assert.equal(readFileSync(join(wt.worktreePath, 'README.md'), 'utf8'), '# Repo\nline 1\nline 2\n');
+  assert.equal(readFileSync(join(wt.worktreePath, 'draft.txt'), 'utf8'), 'untracked content\n');
+
   // 6. 清理该成员全部隐藏引用
   const cleaned = deleteCheckpointRefsByPrefix(repo, memberCheckpointRefPrefix('grp-1', 'mem-1'));
   assert.equal(cleaned, 2);
