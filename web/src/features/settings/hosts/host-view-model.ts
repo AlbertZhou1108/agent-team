@@ -5,16 +5,40 @@ import type {
   HostStatus,
 } from '@/shared/api/raw-types';
 import {
+  CLI_HOST_KINDS,
+  DESKTOP_HOST_KINDS,
+  DESKTOP_LABELS,
   HOST_KINDS,
   HOST_LABELS,
   hostDisplayLabel,
+  type CliHostKind,
+  type DesktopHostKind,
   type HostKind,
 } from '@/shared/models/host-labels';
 
-export { HOST_KINDS, HOST_LABELS, hostDisplayLabel };
-export type { HostKind };
-export type HostAvailability = 'available' | 'needs-config' | 'unavailable';
-export type CapabilityState = 'available' | 'limited' | 'needs-config' | 'unavailable';
+export {
+  CLI_HOST_KINDS,
+  DESKTOP_HOST_KINDS,
+  DESKTOP_LABELS,
+  HOST_KINDS,
+  HOST_LABELS,
+  hostDisplayLabel,
+};
+export type { CliHostKind, DesktopHostKind, HostKind };
+
+export type HostPlane = 'cli' | 'desktop';
+
+export interface HostDetailTarget {
+  kind: DesktopHostKind;
+  tab: HostPlane;
+  supportsCli: boolean;
+}
+
+/** 列表页粗粒度三档：可用 / 不可用 / 已停用。 */
+export type HostListState = 'available' | 'unavailable' | 'disabled';
+/** 详情页细粒度五态：可用 / 仅拉取 / 需配置 / 不可用 / 已停用。 */
+export type HostDetailState = 'available' | 'pull-only' | 'needs-config' | 'unavailable' | 'disabled';
+export type BadgeTone = 'success' | 'warning' | 'secondary' | 'outline';
 export type RuntimeCapabilityState = 'supported' | 'limited' | 'unsupported' | 'unknown';
 
 export interface HostRuntimeCapability {
@@ -25,20 +49,13 @@ export interface HostRuntimeCapability {
   detail?: string;
 }
 
-const CLI_NAMES: Record<HostKind, string> = {
-  codex: 'codex',
-  claude: 'claude',
-  dsh: 'dsh',
-  zcode: 'zcode',
-};
-
-export interface HostCardModel {
-  kind: HostKind;
-  label: string;
+export interface UnifiedHostCardModel {
+  kind: DesktopHostKind;
   title: string;
-  summary: string;
-  availability: HostAvailability;
+  summary: string | null;
+  listState: HostListState;
   stateLabel: string;
+  supportsCli: boolean;
 }
 
 export interface CapabilityDetail {
@@ -49,10 +66,10 @@ export interface CapabilityDetail {
 export interface HostCapability {
   label: string;
   description: string;
-  state: CapabilityState;
-  /** 非可用状态才带原因；可用时留空，界面也不给「详情」入口。 */
+  state: HostDetailState;
+  /** 仅非可用状态附带弹窗详情；可用态不渲染「详情」按钮。 */
   detail?: CapabilityDetail;
-  /** 该行需要额外操作入口，目前只有 CLI 适配器支持在界面内安装。 */
+  /** 仅 CLI 适配器支持就地自动安装。 */
   action?: 'install-cli';
 }
 
@@ -61,82 +78,73 @@ export interface HostFact {
   value: string;
 }
 
-export interface HostDetailBanner {
-  title: string;
-  description: string;
+const LIST_STATE_META: Record<HostListState, { label: string; variant: BadgeTone }> = {
+  available: { label: '可用', variant: 'success' },
+  unavailable: { label: '不可用', variant: 'secondary' },
+  disabled: { label: '已停用', variant: 'outline' },
+};
+
+const DETAIL_STATE_META: Record<HostDetailState, { label: string; variant: BadgeTone }> = {
+  available: { label: '可用', variant: 'success' },
+  'pull-only': { label: '仅拉取', variant: 'warning' },
+  'needs-config': { label: '需配置', variant: 'warning' },
+  unavailable: { label: '不可用', variant: 'secondary' },
+  disabled: { label: '已停用', variant: 'outline' },
+};
+
+function queryString(raw: unknown): string {
+  if (Array.isArray(raw)) return typeof raw[0] === 'string' ? raw[0] : '';
+  return typeof raw === 'string' ? raw : '';
 }
 
-export function desktopAvailability(item?: DesktopApplicationStatus): HostAvailability {
-  if (!item || !item.installed || item.state === 'unavailable') return 'needs-config';
-  if (item.userDisabled) return 'unavailable';
-  return 'available';
+export function isCliHostKind(value: string): value is CliHostKind {
+  return (CLI_HOST_KINDS as string[]).includes(value);
 }
 
-export function availabilityLabel(state: HostAvailability): string {
-  if (state === 'available') return '可用';
-  if (state === 'unavailable') return '不可用';
-  return '需配置';
+export function isDesktopHostKind(value: string): value is DesktopHostKind {
+  return (DESKTOP_HOST_KINDS as string[]).includes(value);
 }
 
-export function availabilityVariant(state: HostAvailability): 'success' | 'warning' {
-  return state === 'available' ? 'success' : 'warning';
-}
-
-function engineAvailable(item: DesktopApplicationStatus): boolean {
-  if (item.diagnostics?.engine?.ok !== undefined) return item.diagnostics.engine.ok;
-  return item.state === 'available' || item.state === 'pull-only';
-}
-
-export function desktopSummary(item?: DesktopApplicationStatus): string {
-  if (!item || !item.installed) return '未检测到桌面应用';
-  if (item.userDisabled) return '已停用';
-  if (item.state === 'unavailable') return item.reason ?? '桌面应用检测未通过';
-  if (!engineAvailable(item)) return '桌面应用已检测 · 内置引擎不可用';
-  return '桌面应用已检测 · 内置引擎可用';
-}
-
-export function cliHostName(kind: HostKind): string {
-  return CLI_NAMES[kind];
-}
-
-export function cliAvailability(host?: HostStatus): HostAvailability {
-  if (!host || host.status === 'missing' || host.status === 'error' || host.status === 'unchecked' || host.status === 'checking') return 'needs-config';
-  return 'available';
-}
-
-export function hostCardModel(kind: HostKind, item?: DesktopApplicationStatus): HostCardModel {
-  const label = HOST_LABELS[kind];
-  const availability = desktopAvailability(item);
+/** 规范化详情路由 `?host=<kind>&tab=cli|desktop`（兼容旧 `plane=`），双平面默认 `cli`，仅桌面宿主强制 `desktop`。 */
+export function normalizeHostDetailTarget(
+  rawHost: unknown,
+  rawTab?: unknown,
+  rawPlane?: unknown,
+): HostDetailTarget | null {
+  const host = queryString(rawHost);
+  if (!isDesktopHostKind(host)) return null;
+  const supportsCli = isCliHostKind(host);
+  if (!supportsCli) {
+    return { kind: host, tab: 'desktop', supportsCli: false };
+  }
+  const requested = queryString(rawTab) || queryString(rawPlane);
   return {
-    kind,
-    label,
-    title: `${label} 桌面应用`,
-    summary: desktopSummary(item),
-    availability,
-    stateLabel: availabilityLabel(availability),
+    kind: host,
+    tab: requested === 'desktop' ? 'desktop' : 'cli',
+    supportsCli: true,
   };
 }
 
-export function detailBanner(item?: DesktopApplicationStatus): HostDetailBanner {
-  if (!item || !item.installed) {
-    return { title: '未检测到桌面应用。', description: '可重新检测或重新接入后再查看详情。' };
-  }
-  if (item.userDisabled) {
-    return { title: '该桌面应用已停用。', description: '启用后可继续使用主控与内置执行引擎。' };
-  }
-  if (item.state === 'unavailable') {
-    return { title: '桌面应用暂不可用。', description: item.reason ?? '请重新检测或重新接入。' };
-  }
-  if (item.state === 'pull-only') {
-    return {
-      title: '可收发任务，但当前仅支持 Pull-only；新任务由会话拉取。',
-      description: item.lifecycleNote ?? '配置文件写入桌面应用后，按应用要求重启后再使用。',
-    };
-  }
-  return {
-    title: '桌面应用与内置执行引擎均已就绪，可作为主控或成员执行任务。',
-    description: 'CLI 适配器状态按探测结果展示。',
-  };
+export function listStateLabel(state: HostListState): string {
+  return LIST_STATE_META[state].label;
+}
+
+export function listStateVariant(state: HostListState): BadgeTone {
+  return LIST_STATE_META[state].variant;
+}
+
+export function detailStateLabel(state: HostDetailState): string {
+  return DETAIL_STATE_META[state].label;
+}
+
+export function detailStateVariant(state: HostDetailState): BadgeTone {
+  return DETAIL_STATE_META[state].variant;
+}
+
+function formatCliVersion(version?: string): string {
+  const trimmed = version?.trim() ?? '';
+  if (!trimmed) return '';
+  return /^\d/.test(trimmed) ? `v${trimmed}` : trimmed;
 }
 
 function reasonText(values: Array<string | null | undefined>): string {
@@ -146,81 +154,169 @@ function reasonText(values: Array<string | null | undefined>): string {
   return text || '探测未返回更多信息。';
 }
 
-export function detailCapabilities(kind: HostKind, item?: DesktopApplicationStatus, cli?: HostStatus): HostCapability[] {
-  const available = item?.state === 'available';
-  const pullOnly = item?.state === 'pull-only';
-  const engineOk = item ? engineAvailable(item) : false;
-  const cliState = cliAvailability(cli);
-  const controller = item?.diagnostics?.controller;
-  const engine = item?.diagnostics?.engine;
+export function cliDetailState(host?: HostStatus): HostDetailState {
+  return host?.status === 'available' ? 'available' : 'unavailable';
+}
 
+export function cliListState(host?: HostStatus): HostListState {
+  return cliDetailState(host) === 'available' ? 'available' : 'unavailable';
+}
+
+export function cliSummary(host?: HostStatus): string {
+  if (!host || host.status === 'unchecked' || host.status === 'checking') return '检测中';
+  if (host.status === 'available') return formatCliVersion(host.version) || '已就绪';
+  if (host.status === 'missing') return '未安装';
+  return host.reason?.trim() || '检测失败';
+}
+
+export function cliCapability(kind: CliHostKind, host?: HostStatus): HostCapability {
+  const state = cliDetailState(host);
+  return {
+    label: 'CLI 适配器',
+    description: cliSummary(host),
+    state,
+    action: 'install-cli',
+    detail: state === 'available'
+      ? undefined
+      : {
+          description: `${hostDisplayLabel(kind)} CLI 适配器探测结论`,
+          body: reasonText([host?.reason]),
+        },
+  };
+}
+
+export function cliDetailFacts(kind: CliHostKind, host?: HostStatus): HostFact[] {
+  const state = cliDetailState(host);
+  const formatted = formatCliVersion(host?.version);
   return [
-    {
-      label: '桌面主控',
-      description: available
-        ? '当前桌面会话可创建和指挥团队。'
-        : pullOnly
-          ? '桌面会话可收发任务；框架不主动唤醒。'
-          : '桌面主控暂不可用。',
-      state: available ? 'available' : pullOnly ? 'limited' : 'unavailable',
-      detail: available
-        ? undefined
-        : {
-          description: pullOnly
-            ? '桌面会话可收发任务，但框架无法主动唤醒；新任务只能由会话拉取。'
-            : '桌面主控当前不可用，以下为探测结论。',
+    { label: '宿主', value: kind },
+    { label: '状态', value: detailStateLabel(state) },
+    { label: '版本', value: formatted || '未检测到' },
+  ];
+}
+
+export function desktopDetailState(item?: DesktopApplicationStatus): HostDetailState {
+  if (!item || !item.installed) return 'unavailable';
+  if (item.userDisabled) return 'disabled';
+  if (item.state === 'available') return 'available';
+  if (item.state === 'pull-only') return 'pull-only';
+  if (
+    item.diagnostics?.controller?.ok === false
+    || item.diagnostics?.timedOut === true
+    || item.diagnostics?.summary?.includes('未检测')
+  ) {
+    return 'unavailable';
+  }
+  return 'needs-config';
+}
+
+export function desktopListState(item?: DesktopApplicationStatus): HostListState {
+  const state = desktopDetailState(item);
+  if (state === 'disabled') return 'disabled';
+  if (state === 'unavailable') return 'unavailable';
+  return 'available';
+}
+
+/** 聚合两平面的粗粒度 3 档列表状态：任一平面可用即「可用」；整体不可用且桌面被停用为「已停用」；其余「不可用」。 */
+export function unifiedListState(
+  kind: DesktopHostKind,
+  cli?: HostStatus,
+  desktop?: DesktopApplicationStatus,
+): HostListState {
+  const cliOk = isCliHostKind(kind) && cliListState(cli) === 'available';
+  const desktopState = desktopListState(desktop);
+  if (cliOk || desktopState === 'available') return 'available';
+  if (desktopState === 'disabled') return 'disabled';
+  return 'unavailable';
+}
+
+/** 列表行副标题：仅展示已检测到的版本号（`CLI <ver>` / `桌面端 <ver>`，` / ` 分隔），未检测到时省略。 */
+export function unifiedVersionSummary(
+  kind: DesktopHostKind,
+  cli?: HostStatus,
+  desktop?: DesktopApplicationStatus,
+): string | null {
+  const parts: string[] = [];
+  if (isCliHostKind(kind) && cli?.status === 'available') {
+    const cliVersion = formatCliVersion(cli.version);
+    if (cliVersion) parts.push(`CLI ${cliVersion}`);
+  }
+  if (desktop?.installed) {
+    const deskVersion = desktop.bundleVersion?.trim();
+    if (deskVersion) parts.push(`桌面端 ${deskVersion}`);
+  }
+  return parts.length ? parts.join(' / ') : null;
+}
+
+export function unifiedHostCardModel(
+  kind: DesktopHostKind,
+  cli?: HostStatus,
+  desktop?: DesktopApplicationStatus,
+): UnifiedHostCardModel {
+  const listState = unifiedListState(kind, cli, desktop);
+  return {
+    kind,
+    title: hostDisplayLabel(kind),
+    summary: unifiedVersionSummary(kind, cli, desktop),
+    listState,
+    stateLabel: listStateLabel(listState),
+    supportsCli: isCliHostKind(kind),
+  };
+}
+
+/** 仅在非健康可用态返回一行紧凑提示；健康可用态返回 null，不在页首堆砌说明。 */
+export function desktopDetailNotice(item?: DesktopApplicationStatus): string | null {
+  const state = desktopDetailState(item);
+  if (state === 'available') return null;
+  if (state === 'pull-only') return item?.lifecycleNote?.trim() || '仅拉取 · 新任务由桌面会话主动拉取';
+  if (state === 'needs-config') return '已检测到桌面应用，接入并验证连接后可作为外部主控使用。';
+  if (state === 'disabled') return item?.reason?.trim() || '已手动停用，启用后可恢复主控接入。';
+  return item?.installed
+    ? (item.reason?.trim() || '连接校验未通过，请查看详情或重新接入。')
+    : '未检测到应用安装，可点击「重新检测」扫描本机应用。';
+}
+
+export function desktopCapability(item?: DesktopApplicationStatus): HostCapability {
+  const state = desktopDetailState(item);
+  const controller = item?.diagnostics?.controller;
+  const descriptionMap: Record<HostDetailState, string> = {
+    available: '主动唤醒',
+    'pull-only': '仅拉取 · 由桌面会话拉取任务',
+    'needs-config': '待接入或验证',
+    disabled: '已手动停用',
+    unavailable: item?.installed ? '连接校验未通过' : '未检测到桌面应用',
+  };
+  return {
+    label: '桌面主控',
+    description: descriptionMap[state],
+    state,
+    detail: state === 'available'
+      ? undefined
+      : {
+          description: state === 'pull-only'
+            ? '桌面会话可收发任务，框架不主动唤醒；新任务由会话拉取。'
+            : '外部桌面主控当前状态说明',
           body: reasonText([item?.reason, controller?.reason ?? controller?.detail, item?.lifecycleNote]),
         },
-    },
-    {
-      label: '内置执行引擎',
-      description: engineOk
-        ? '使用内置 CLI 执行成员任务，运行在隔离目录。'
-        : '内置执行引擎暂不可用。',
-      state: engineOk ? 'available' : 'unavailable',
-      detail: engineOk
-        ? undefined
-        : {
-          description: '内置执行引擎当前不可用，以下为探测结论。',
-          body: reasonText([engine?.reason ?? engine?.detail, item?.reason]),
-        },
-    },
-    {
-      label: 'CLI 适配器',
-      description: cliState === 'available'
-        ? '适配器探测显示本机 CLI 可用。'
-        : '适配器探测显示本机 CLI 需配置。',
-      state: cliState === 'available' ? 'available' : 'needs-config',
-      action: 'install-cli',
-      detail: cliState === 'available'
-        ? undefined
-        : {
-          description: '检测运行服务的机器上能否通过适配器与宿主通信；检测不会发送模型消息。',
-          body: reasonText([cli?.reason]),
-        },
-    },
-  ];
+  };
 }
 
-export function detailFacts(item?: DesktopApplicationStatus): HostFact[] {
-  if (!item) return [];
+export function desktopDetailFacts(item?: DesktopApplicationStatus): HostFact[] {
+  if (!item || !item.installed) {
+    return [
+      { label: '接入', value: '未检测到' },
+      { label: '验证', value: '未验证' },
+      { label: '版本', value: '未知' },
+      { label: '路径', value: '未检测到' },
+    ];
+  }
+  const connected = item.state === 'available' || item.state === 'pull-only';
   return [
-    { label: '接入', value: item.installed ? '已配置' : '未配置' },
-    { label: '最近验证', value: item.verifiedAt ? '已验证' : '未验证' },
-    { label: '桌面应用', value: item.bundleVersion ?? '未知版本' },
-    { label: '内置引擎', value: item.engineVersion ?? '未知版本' },
+    { label: '接入', value: connected ? '已接入' : '待配置' },
+    { label: '验证', value: item.verifiedAt ? '已验证' : '未验证' },
+    { label: '版本', value: item.bundleVersion ?? '未知' },
+    { label: '路径', value: item.installPath ?? '未检测到' },
   ];
-}
-
-export function capabilityLabel(state: CapabilityState): string {
-  if (state === 'available') return '可用';
-  if (state === 'limited') return '仅拉取';
-  if (state === 'unavailable') return '不可用';
-  return '需配置';
-}
-
-export function capabilityVariant(state: CapabilityState): 'success' | 'warning' {
-  return state === 'available' ? 'success' : 'warning';
 }
 
 export function runtimeCapabilityVariant(
@@ -246,9 +342,9 @@ function formatContextWindow(tokens: number): string {
   return String(tokens);
 }
 
-/** 集中呈现单个宿主的客观运行能力事实，仅在「宿主详情页」展示。 */
+/** 集中呈现单个 CLI 执行宿主的客观运行能力事实，仅在 CLI 详情页展示。 */
 export function detailRuntimeCapabilities(
-  _kind: HostKind,
+  _kind: CliHostKind,
   cli?: HostStatus,
   catalog?: HostModelCatalog,
 ): HostRuntimeCapability[] {

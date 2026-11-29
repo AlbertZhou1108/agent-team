@@ -13,8 +13,8 @@ import ToolsTab from './tabs/ToolsTab.vue';
 import PolicyTab from './tabs/PolicyTab.vue';
 import TeamsTab from './tabs/TeamsTab.vue';
 import HostDetailPanel from './hosts/HostDetailPanel.vue';
-import { HOST_KINDS } from './hosts/host-view-model';
-import type { HostKind } from './hosts/host-view-model';
+import { normalizeHostDetailTarget } from './hosts/host-view-model';
+import type { DesktopHostKind, HostDetailTarget, HostPlane } from './hosts/host-view-model';
 
 const props = defineProps<{
   policy?: ModelPolicy;
@@ -41,19 +41,29 @@ const activeTab = ref('appearance');
 const route = useRoute();
 const router = useRouter();
 
-// 宿主详情是设置页里的独立页面（`?host=`），而不是通用分区里的一块内容：
+// 宿主详情是设置页里的独立页面（`?host=&tab=cli|desktop`），而不是通用分区里的一块内容：
 // 进入后不再渲染标签栏和通用分区其余小节。
-const hostKind = computed<HostKind | null>(() => {
-  const value = String(route.query.host ?? '');
-  return (HOST_KINDS as string[]).includes(value) ? value as HostKind : null;
-});
+const hostTarget = computed<HostDetailTarget | null>(() =>
+  normalizeHostDetailTarget(route.query.host, route.query.tab, route.query.plane),
+);
 
-function openHostDetail(kind: HostKind) {
-  void router.push({ query: { ...route.query, section: 'general', host: kind } });
+function openHostDetail(kind: DesktopHostKind) {
+  void router.push({
+    query: { ...route.query, section: 'general', host: kind, tab: undefined, plane: undefined },
+  });
+}
+
+function switchHostTab(tab: HostPlane) {
+  if (!hostTarget.value) return;
+  void router.replace({
+    query: { ...route.query, section: 'general', host: hostTarget.value.kind, tab, plane: undefined },
+  });
 }
 
 function closeHostDetail() {
-  void router.replace({ query: { ...route.query, section: 'general', host: undefined } });
+  void router.replace({
+    query: { ...route.query, section: 'general', host: undefined, tab: undefined, plane: undefined },
+  });
 }
 
 watch(() => [route.query.section, route.query.setting], async () => {
@@ -67,22 +77,26 @@ watch(() => [route.query.section, route.query.setting], async () => {
 
 <template>
   <div class="settings-page">
-    <div v-if="hostKind" class="settings-page-panel px-6 py-5 sm:px-8">
-      <div class="mb-4 flex shrink-0 items-center gap-2">
+    <div v-if="hostTarget" class="settings-page-panel px-6 py-5 sm:px-8">
+      <div class="mb-5 flex shrink-0 items-center">
         <Button
           variant="ghost"
-          size="icon-sm"
-          title="返回通用设置"
-          aria-label="返回通用设置"
+          size="sm"
+          class="-ml-2 text-muted-foreground hover:text-foreground"
+          aria-label="返回宿主列表"
           @click="closeHostDetail"
         >
           <ArrowLeft />
+          设置 / 宿主集成
         </Button>
-        <h1 class="text-lg font-semibold tracking-tight">设置 · 宿主详情</h1>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div class="mx-auto max-w-4xl pb-8">
-          <HostDetailPanel :kind="hostKind" @back="closeHostDetail" />
+          <HostDetailPanel
+            :kind="hostTarget.kind"
+            :tab="hostTarget.tab"
+            @update:tab="switchHostTab"
+          />
         </div>
       </div>
     </div>

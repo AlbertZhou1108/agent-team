@@ -1,67 +1,249 @@
 import { describe, expect, it } from 'vitest';
 import type { DesktopApplicationStatus, HostStatus } from '@/shared/api/raw-types';
 import {
-  availabilityLabel,
-  availabilityVariant,
-  capabilityVariant,
-  capabilityLabel,
-  cliAvailability,
-  detailCapabilities,
-  detailFacts,
+  CLI_HOST_KINDS,
+  DESKTOP_HOST_KINDS,
+  cliCapability,
+  cliDetailFacts,
+  cliDetailState,
+  cliListState,
+  cliSummary,
+  desktopCapability,
+  desktopDetailFacts,
+  desktopDetailNotice,
+  desktopDetailState,
+  desktopListState,
   detailRuntimeCapabilities,
-  hostCardModel,
+  detailStateLabel,
+  detailStateVariant,
   hostDisplayLabel,
   hostSupportsToolApproval,
+  listStateLabel,
+  listStateVariant,
+  normalizeHostDetailTarget,
   runtimeCapabilityVariant,
+  unifiedHostCardModel,
+  unifiedListState,
+  unifiedVersionSummary,
 } from '@/features/settings/hosts/host-view-model';
 import { normalizeTraceHost } from '@/shared/models/host-labels';
 
-const available: DesktopApplicationStatus = {
-  kind: 'codex', label: 'Codex', installed: true, state: 'available', reason: null,
-  applicationId: 'app-1', bundleVersion: '26.1', engineVersion: '0.169.1',
-  verifiedAt: '2026-11-20T00:00:00.000Z', userDisabled: false, lifecycleNote: null, diagnostics: null,
+const baseAvailable: DesktopApplicationStatus = {
+  kind: 'codex',
+  label: 'Codex',
+  installed: true,
+  state: 'available',
+  reason: null,
+  applicationId: 'app-codex',
+  installPath: '/Applications/Codex.app',
+  bundleVersion: '26.1117.31558',
+  verifiedAt: '2026-11-29T00:00:00.000Z',
+  userDisabled: false,
+  lifecycleNote: null,
+  diagnostics: null,
 };
 
-const pullOnly: DesktopApplicationStatus = {
-  ...available,
-  kind: 'dsh',
-  label: 'DSH',
+const workbuddyPullOnly: DesktopApplicationStatus = {
+  ...baseAvailable,
+  kind: 'workbuddy',
+  label: 'WorkBuddy',
   state: 'pull-only',
-  applicationId: 'app-2',
-  lifecycleNote: '需要手动查看消息',
+  applicationId: 'app-wb',
+  installPath: '/Applications/WorkBuddy AI.app',
+  bundleVersion: '5.11.7',
+  lifecycleNote: '首次写入 MCP 配置后需重启 WorkBuddy 并在「MCP 服务管理」中点击「信任」启用；保持 Pull-only。',
+};
+
+const installedNeedsConfig: DesktopApplicationStatus = {
+  ...baseAvailable,
+  kind: 'zcode',
+  label: 'ZCode',
+  state: 'unavailable',
+  reason: '尚未通过验证',
+  applicationId: 'app-zcode',
+  installPath: '/Applications/ZCode.app',
+  bundleVersion: '4.0.0',
+  verifiedAt: null,
+  diagnostics: null,
+};
+
+const verifyFailed: DesktopApplicationStatus = {
+  ...installedNeedsConfig,
+  reason: 'MCP 握手失败',
+  verifiedAt: '2026-11-29T01:00:00.000Z',
+  diagnostics: { controller: { ok: false, reason: '进程未响应' } },
+};
+
+const userDisabled: DesktopApplicationStatus = {
+  ...baseAvailable,
+  kind: 'claude',
+  label: 'Claude',
+  state: 'unavailable',
+  reason: '用户已手动停用',
+  installPath: '/Applications/Claude.app',
+  bundleVersion: '6.6395.1',
+  userDisabled: true,
+};
+
+const notInstalled: DesktopApplicationStatus = {
+  kind: 'dsh',
+  label: 'DeepSeek Harness',
+  installed: false,
+  state: 'unavailable',
+  reason: '未检测到应用安装',
+  applicationId: null,
 };
 
 describe('host view model', () => {
-  it('collapses available and pull-only into available on the host card', () => {
-    expect(hostCardModel('codex', available).stateLabel).toBe('可用');
-    expect(hostCardModel('dsh', pullOnly).stateLabel).toBe('可用');
-    expect(hostCardModel('dsh', pullOnly).summary).toBe('桌面应用已检测 · 内置引擎可用');
+  it('separates 3 CLI execution hosts from 5 external desktop controllers', () => {
+    expect(CLI_HOST_KINDS).toEqual(['codex', 'claude', 'dsh']);
+    expect(DESKTOP_HOST_KINDS).toEqual(['codex', 'claude', 'dsh', 'zcode', 'workbuddy']);
   });
 
-  it('keeps pull-only distinct in detail capabilities', () => {
-    const capabilities = detailCapabilities('dsh', pullOnly, { name: 'dsh', status: 'available' });
-    expect(capabilities[0].state).toBe('limited');
-    expect(capabilityLabel(capabilities[0].state)).toBe('仅拉取');
-    expect(capabilities[1].state).toBe('available');
+  it('normalizes detail route targets with tab support and legacy plane compatibility', () => {
+    expect(normalizeHostDetailTarget('codex', 'cli')).toEqual({ kind: 'codex', tab: 'cli', supportsCli: true });
+    expect(normalizeHostDetailTarget('codex', 'desktop')).toEqual({ kind: 'codex', tab: 'desktop', supportsCli: true });
+    expect(normalizeHostDetailTarget('claude', undefined)).toEqual({ kind: 'claude', tab: 'cli', supportsCli: true });
+    expect(normalizeHostDetailTarget('claude', 'invalid')).toEqual({ kind: 'claude', tab: 'cli', supportsCli: true });
+    expect(normalizeHostDetailTarget('claude', undefined, 'desktop')).toEqual({ kind: 'claude', tab: 'desktop', supportsCli: true });
+    expect(normalizeHostDetailTarget('zcode', 'cli')).toEqual({ kind: 'zcode', tab: 'desktop', supportsCli: false });
+    expect(normalizeHostDetailTarget('workbuddy', 'cli')).toEqual({ kind: 'workbuddy', tab: 'desktop', supportsCli: false });
+    expect(normalizeHostDetailTarget(['dsh'], ['desktop'])).toEqual({ kind: 'dsh', tab: 'desktop', supportsCli: true });
+    expect(normalizeHostDetailTarget('unknown')).toBeNull();
+    expect(normalizeHostDetailTarget(null)).toBeNull();
   });
 
-  // 只有不正常的能力项才需要解释，可用项不该带「详情」入口。
-  it('attaches a reason only to abnormal capabilities', () => {
-    const healthy = detailCapabilities('codex', available, { name: 'codex', status: 'available' });
-    expect(healthy.map(item => item.detail)).toEqual([undefined, undefined, undefined]);
+  it('aggregates unified 5-host coarse list states and slash-separated version summaries', () => {
+    const cliCodex: HostStatus = { name: 'codex', status: 'available', version: '0.171.0' };
+    const cliClaudeMissing: HostStatus = { name: 'claude', status: 'missing' };
+    const cliDshMissing: HostStatus = { name: 'dsh', status: 'missing' };
 
-    const broken = detailCapabilities('dsh', pullOnly, { name: 'dsh', status: 'error', reason: 'dsh: missing module' });
-    expect(broken[0].detail?.body).toContain('需要手动查看消息');
-    expect(broken[2].detail?.body).toBe('dsh: missing module');
+    expect(unifiedHostCardModel('codex', cliCodex, baseAvailable)).toEqual({
+      kind: 'codex',
+      title: 'Codex',
+      summary: 'CLI v0.171.0 / 桌面端 26.1117.31558',
+      listState: 'available',
+      stateLabel: '可用',
+      supportsCli: true,
+    });
+    expect(unifiedHostCardModel('codex', cliCodex, notInstalled)).toMatchObject({
+      title: 'Codex',
+      summary: 'CLI v0.171.0',
+      listState: 'available',
+      stateLabel: '可用',
+    });
+    expect(unifiedHostCardModel('claude', cliClaudeMissing, { ...baseAvailable, kind: 'claude', bundleVersion: '6.6395.1' })).toMatchObject({
+      title: 'Claude Code',
+      summary: '桌面端 6.6395.1',
+      listState: 'available',
+      stateLabel: '可用',
+    });
+    expect(unifiedHostCardModel('dsh', cliDshMissing, notInstalled)).toEqual({
+      kind: 'dsh',
+      title: 'DeepSeek Harness',
+      summary: null,
+      listState: 'unavailable',
+      stateLabel: '不可用',
+      supportsCli: true,
+    });
+    expect(unifiedHostCardModel('zcode', undefined, { ...userDisabled, kind: 'zcode', bundleVersion: '4.0.0' })).toEqual({
+      kind: 'zcode',
+      title: 'ZCode',
+      summary: '桌面端 4.0.0',
+      listState: 'disabled',
+      stateLabel: '已停用',
+      supportsCli: false,
+    });
+    expect(unifiedHostCardModel('workbuddy', undefined, workbuddyPullOnly)).toEqual({
+      kind: 'workbuddy',
+      title: 'WorkBuddy',
+      summary: '桌面端 5.11.7',
+      listState: 'available',
+      stateLabel: '可用',
+      supportsCli: false,
+    });
+
+    // CLI 可用即使桌面端手动停用，整体列表仍保持「可用」；两平面都不可用才降为「已停用/不可用」。
+    expect(unifiedListState('claude', { name: 'claude', status: 'available' }, userDisabled)).toBe('available');
+    expect(unifiedListState('claude', cliClaudeMissing, userDisabled)).toBe('disabled');
+    expect(unifiedListState('zcode', undefined, verifyFailed)).toBe('unavailable');
+    expect(unifiedVersionSummary('dsh', { name: 'dsh', status: 'available' }, { ...notInstalled, installed: false })).toBeNull();
+    expect(desktopListState(verifyFailed)).toBe('unavailable');
+    expect(listStateLabel('available')).toBe('可用');
+    expect(listStateVariant('available')).toBe('success');
+    expect(listStateLabel('unavailable')).toBe('不可用');
+    expect(listStateVariant('unavailable')).toBe('secondary');
+    expect(listStateLabel('disabled')).toBe('已停用');
+    expect(listStateVariant('disabled')).toBe('outline');
   });
 
-  it('marks the CLI row as the one that can install in place', () => {
-    const capabilities = detailCapabilities('codex', available, { name: 'codex', status: 'missing' });
-    expect(capabilities.filter(item => item.action === 'install-cli')).toHaveLength(1);
-    expect(capabilities[2].action).toBe('install-cli');
+  it('distinguishes all 5 fine-grained states in detail views and omits banners/details when healthy', () => {
+    expect(desktopDetailState(baseAvailable)).toBe('available');
+    expect(desktopDetailNotice(baseAvailable)).toBeNull();
+    expect(desktopCapability(baseAvailable)).toMatchObject({
+      label: '桌面主控',
+      description: '主动唤醒',
+      state: 'available',
+      detail: undefined,
+    });
+
+    expect(desktopDetailState(workbuddyPullOnly)).toBe('pull-only');
+    expect(detailStateLabel('pull-only')).toBe('仅拉取');
+    expect(detailStateVariant('pull-only')).toBe('warning');
+    expect(desktopDetailNotice(workbuddyPullOnly)).toContain('WorkBuddy');
+    expect(desktopCapability(workbuddyPullOnly).detail?.body).toContain('Pull-only');
+
+    expect(desktopDetailState(installedNeedsConfig)).toBe('needs-config');
+    expect(detailStateLabel('needs-config')).toBe('需配置');
+    expect(detailStateVariant('needs-config')).toBe('warning');
+
+    expect(desktopDetailState(verifyFailed)).toBe('unavailable');
+    expect(desktopDetailState(notInstalled)).toBe('unavailable');
+    expect(detailStateVariant('unavailable')).toBe('secondary');
+
+    expect(desktopDetailState(userDisabled)).toBe('disabled');
+    expect(detailStateLabel('disabled')).toBe('已停用');
+    expect(detailStateVariant('disabled')).toBe('outline');
   });
 
-  it('uses one display name for CLI and desktop hosts', () => {
+  it('exposes factual desktop facts without obsolete builtin engine rows', () => {
+    const facts = Object.fromEntries(desktopDetailFacts(workbuddyPullOnly).map(fact => [fact.label, fact.value]));
+    expect(facts['接入']).toBe('已接入');
+    expect(facts['验证']).toBe('已验证');
+    expect(facts['版本']).toBe('5.11.7');
+    expect(facts['路径']).toBe('/Applications/WorkBuddy AI.app');
+    expect(facts['内置引擎']).toBeUndefined();
+
+    const missingFacts = Object.fromEntries(desktopDetailFacts(notInstalled).map(fact => [fact.label, fact.value]));
+    expect(missingFacts).toEqual({ 接入: '未检测到', 验证: '未验证', 版本: '未知', 路径: '未检测到' });
+  });
+
+  it('models CLI execution hosts cleanly for detail tabs', () => {
+    const ok: HostStatus = { name: 'codex', status: 'available', version: '0.171.0' };
+    const missing: HostStatus = { name: 'dsh', status: 'missing', reason: 'not found' };
+    const errored: HostStatus = { name: 'claude', status: 'error', reason: 'timeout' };
+
+    expect(cliListState(ok)).toBe('available');
+    expect(cliListState(missing)).toBe('unavailable');
+    expect(cliDetailState(missing)).toBe('unavailable');
+    expect(cliSummary(missing)).toBe('未安装');
+    expect(cliSummary(errored)).toBe('timeout');
+
+    const healthyCap = cliCapability('codex', ok);
+    expect(healthyCap.description).toBe('v0.171.0');
+    expect(healthyCap.detail).toBeUndefined();
+    expect(healthyCap.action).toBe('install-cli');
+
+    const missingCap = cliCapability('dsh', missing);
+    expect(missingCap.state).toBe('unavailable');
+    expect(missingCap.action).toBe('install-cli');
+    expect(missingCap.detail?.body).toBe('not found');
+
+    const facts = Object.fromEntries(cliDetailFacts('codex', ok).map(item => [item.label, item.value]));
+    expect(facts).toEqual({ 宿主: 'codex', 状态: '可用', 版本: 'v0.171.0' });
+  });
+
+  it('preserves historical display labels and trace host normalization', () => {
     expect(hostDisplayLabel('codex')).toBe('Codex');
     expect(hostDisplayLabel('claude')).toBe('Claude Code');
     expect(hostDisplayLabel('dsh')).toBe('DeepSeek Harness');
@@ -71,11 +253,10 @@ describe('host view model', () => {
     expect(hostDisplayLabel('claude-desktop')).toBe('Claude 桌面应用');
     expect(hostDisplayLabel('dsh-desktop')).toBe('DeepSeek Harness 桌面应用');
     expect(hostDisplayLabel('zcode-desktop')).toBe('ZCode 桌面应用');
+    expect(hostDisplayLabel('workbuddy-desktop')).toBe('WorkBuddy 桌面应用');
     expect(hostDisplayLabel('custom')).toBe('custom');
     expect(hostDisplayLabel()).toBe('未选择');
-  });
 
-  it('normalizes desktop host aliases for trace parsing while keeping unknown hosts isolated', () => {
     expect(normalizeTraceHost('codex-desktop')).toBe('codex');
     expect(normalizeTraceHost('claude-desktop')).toBe('claude');
     expect(normalizeTraceHost('dsh-desktop')).toBe('dsh');
@@ -83,31 +264,6 @@ describe('host view model', () => {
     expect(normalizeTraceHost('codex')).toBe('codex');
     expect(normalizeTraceHost('custom-desktop')).toBe('unknown');
     expect(normalizeTraceHost(null)).toBe('unknown');
-  });
-
-  it('maps missing and error CLI hosts to needs-config', () => {
-    const missing: HostStatus = { name: 'claude', status: 'missing' };
-    const error: HostStatus = { name: 'claude', status: 'error', reason: 'failed' };
-    expect(cliAvailability(missing)).toBe('needs-config');
-    expect(cliAvailability(error)).toBe('needs-config');
-    expect(availabilityLabel(cliAvailability(missing))).toBe('需配置');
-  });
-
-  it('uses one semantic color scale for every state label', () => {
-    expect(availabilityVariant('available')).toBe('success');
-    expect(availabilityVariant('needs-config')).toBe('warning');
-    expect(availabilityVariant('unavailable')).toBe('warning');
-    expect(capabilityVariant('available')).toBe('success');
-    expect(capabilityVariant('limited')).toBe('warning');
-    expect(capabilityVariant('needs-config')).toBe('warning');
-    expect(capabilityVariant('unavailable')).toBe('warning');
-  });
-
-  it('exposes verified state without inventing timestamps', () => {
-    const facts = Object.fromEntries(detailFacts(available).map(fact => [fact.label, fact.value]));
-    expect(facts['最近验证']).toBe('已验证');
-    expect(facts['桌面应用']).toBe('26.1');
-    expect(facts['内置引擎']).toBe('0.169.1');
   });
 
   it('aggregates objective host runtime capabilities from backend metadata without hardcoded fallback tables', () => {

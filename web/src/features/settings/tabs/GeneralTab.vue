@@ -13,10 +13,10 @@ import { api } from '@/shared/api/client';
 import type { DispatchSendMode } from '@/shared/api/raw-types';
 import { usePreferencesStore } from '@/stores/preferences';
 import HostIntegrationPanel from '../hosts/HostIntegrationPanel.vue';
-import type { HostKind } from '../hosts/host-view-model';
+import type { DesktopHostKind } from '../hosts/host-view-model';
 
 const preferences = usePreferencesStore();
-const emit = defineEmits<{ 'open-host-detail': [kind: HostKind] }>();
+const emit = defineEmits<{ 'open-host-detail': [kind: DesktopHostKind] }>();
 
 const queryClient = useQueryClient();
 const dispatchQuery = useDispatchSettingsQuery();
