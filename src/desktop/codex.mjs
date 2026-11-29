@@ -16,7 +16,6 @@ import { createExternalIdentity } from '../control-plane.mjs';
 import { nodeRunner } from '../runtime.mjs';
 import { disableBinding } from '../aggregates/external-control.mjs';
 import { restrictPrivateFile } from '../private-permissions.mjs';
-import { writeDesktopHostSpec } from './member-hosts.mjs';
 import { CONTROL_MCP_NAME, desktopControlMcpSpec } from './mcp-spec.mjs';
 export const BLOCK_BEGIN = '# ---- agent-team managed block:begin (由 Agent Team 维护,重装即更新) ----';
 export const BLOCK_END = '# ---- agent-team managed block:end ----';
@@ -225,7 +224,6 @@ export async function installCodexDesktopIntegration(store, {
   if (!socketPath) throw new Error('桌面接入安装需要总线 socket 路径');
   const detected = detections?.find?.(item => item.kind === 'codex' && item.found);
   if (!detected) throw new Error('未检测到 Codex Desktop 安装;请先安装桌面应用再接入');
-  if (!detected.enginePath) throw new Error('Codex Desktop 未提供内嵌执行引擎;无法完成桌面接入');
 
   // 激活连接的声明能力:桌面会话可收发、可观察、可唤醒、可询问用户。
   // workspaceRoots 以用户主目录为上界;真实工作目录由会话 cwd 跟随(ADR 0012)。
@@ -276,22 +274,6 @@ export async function installCodexDesktopIntegration(store, {
     { mode: 0o600 },
   );
 
-  // 成员宿主:内嵌引擎在框架私有 CODEX_HOME 里跑成员回合,不写用户可见聊天历史。
-  // 目录必须真实存在(引擎会在 CODEX_HOME 不存在时直接退出),并复用桌面登录态与自定义 provider 路由。
-  const member = codexDesktopMemberHostSpec({ enginePath: detected.enginePath, dataDirectory: store.directory });
-  const memberHome = member.spec.env.CODEX_HOME;
-  mkdirSync(memberHome, { recursive: true, mode: 0o700 });
-  const memberProviderConfig = extractCodexProviderConfig(configText, codexHome);
-  if (memberProviderConfig) {
-    writeFileSync(join(memberHome, 'config.toml'), memberProviderConfig, { mode: 0o600 });
-  }
-  try {
-    linkAuth(join(codexHome, 'auth.json'), join(memberHome, 'auth.json'));
-  } catch {
-    // 未登录、平台不支持或链接已存在:交给引擎自身报告失败原因。
-  }
-  writeDesktopHostSpec(store.directory, member.hostName, member.spec);
-
   return {
     applicationId: detected.applicationId,
     binding: {
@@ -304,20 +286,16 @@ export async function installCodexDesktopIntegration(store, {
     configPath,
     pluginPath: pluginRoot,
     pluginVersion: version,
-    memberHost: member.hostName,
     socketPath,
     backupPath,
     backupHash,
-    enginePath: detected.enginePath,
-    engineVersion: detected.engineVersion,
     nextStep: '重启 Codex Desktop 使插件与 MCP 配置生效;在桌面会话内调用 Agent Team Skill 即把该会话激活为桌面主控。',
   };
 }
 
-// --- 验证策略(计划 §3.2;真实运行消耗模型额度) ------------------------------
+// --- 验证策略(真实运行消耗模型额度) ----------------------------------------
 
 const CONTROLLER_CHECK_PROMPT = '你是 Agent Team 桌面接入验证会话。调用一次 control_protocol 工具,把返回 JSON 里的 version 数字原样写在最终回复里,不要做其他事情。';
-const ENGINE_CHECK_PROMPT = '只回复两个字符:OK';
 
 /**
  * 复用桌面登录态:POSIX 用符号链接,Windows 用复制——symlink 需要开发者模式,
@@ -418,7 +396,7 @@ export function codexDesktopVerification() {
         );
         try {
           const output = await runCodexExec({
-            enginePath: detection.enginePath,
+            enginePath: detection.enginePath || 'codex',
             workspace,
             spawnTracked,
             timeoutMs,
@@ -439,42 +417,6 @@ export function codexDesktopVerification() {
       } finally {
         disableBinding(store, temp.binding.id);
       }
-    },
-    async verifyEngine({ workspace, detection, spawnTracked, timeoutMs }) {
-      const { home } = isolatedCodexHome('', { home: join(workspace, 'codex-verify-engine-home') });
-      try {
-        const output = await runCodexExec({
-          enginePath: detection.enginePath,
-          workspace,
-          spawnTracked,
-          timeoutMs,
-          codexHome: home,
-          prompt: ENGINE_CHECK_PROMPT,
-        });
-        return { ok: /ok/i.test(output), detail: '内嵌引擎完成短任务' };
-      } finally {
-        try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* 清理失败不覆盖验证结论 */ }
-      }
-    },
-  };
-}
-
-// --- 桌面引擎成员的宿主规格 --------------------------------------------------
-
-/**
- * 桌面内嵌引擎作为成员执行器的宿主规格:引擎路径指向桌面 bundle,
- * CODEX_HOME 指向框架私有目录——成员会话与用户可见的桌面聊天历史隔离。
- * 由接入安装或面板把它合并进服务宿主配置(hosts.json)。
- */
-export function codexDesktopMemberHostSpec({ enginePath, dataDirectory, hostName = 'codex-desktop' } = {}) {
-  if (!enginePath) throw new Error('桌面引擎成员需要内嵌引擎路径');
-  if (!dataDirectory) throw new Error('桌面引擎成员需要框架数据目录');
-  return {
-    hostName,
-    spec: {
-      adapter: 'codex',
-      command: enginePath,
-      env: { CODEX_HOME: join(dataDirectory, 'desktop-engines', 'codex') },
     },
   };
 }

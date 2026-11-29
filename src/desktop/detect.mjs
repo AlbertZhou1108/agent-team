@@ -280,9 +280,9 @@ async function probeEngineVersion(enginePath, args) {
   }
 }
 
-export function detectionFingerprint({ kind, bundlePath, bundleVersion, enginePath, engineVersion }) {
+export function detectionFingerprint({ kind, bundlePath, bundleVersion }) {
   return createHash('sha256')
-    .update(JSON.stringify({ kind, surface: 'desktop', bundlePath, bundleVersion, enginePath, engineVersion }))
+    .update(JSON.stringify({ kind, surface: 'desktop', bundlePath, bundleVersion }))
     .digest('hex');
 }
 
@@ -370,15 +370,12 @@ function syncDetection(store, kind, detected) {
   const current = externalAgg.application(store, id);
   let revalidated = false;
   if (current.readiness === 'available') {
-    const engineLost = Boolean(current.engine_path) && !detected.enginePath;
     const fingerprintChanged = Boolean(existing?.fingerprint) && existing.fingerprint !== fingerprint;
-    if (engineLost || fingerprintChanged) {
+    if (fingerprintChanged) {
       externalAgg.setApplicationVerification(store, id, {
         readiness: 'unavailable',
         diagnostics: {
-          summary: engineLost
-            ? '内嵌执行引擎不再存在；需要重新验证后才能恢复新工作'
-            : '应用或引擎的安装指纹已变化；需要重新验证后才能恢复新工作',
+          summary: '桌面应用的安装指纹已变化；需要重新验证后才能恢复新工作',
         },
         verifiedAt: null,
       });

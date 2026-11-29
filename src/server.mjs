@@ -12,7 +12,7 @@ import { Bus } from './bus.mjs';
 import { rpc } from './rpc.mjs';
 import { HOST_FACTORIES, DEFAULT_HOST_SPECS } from './hosts/index.mjs';
 import { wrapLegacyHost } from './host-runtime/registry.mjs';
-import { desktopApplicationStatus, detectDesktopApplications, verifyDesktopApplication, disableDesktopApplication, enableDesktopApplication, removeDesktopApplication, installDesktopIntegration, readDesktopHostSpecs } from './desktop/index.mjs';
+import { desktopApplicationStatus, detectDesktopApplications, verifyDesktopApplication, disableDesktopApplication, enableDesktopApplication, removeDesktopApplication, installDesktopIntegration } from './desktop/index.mjs';
 import { hardenPrivateDirectoryAcl, restrictPrivateDirectory, restrictPrivateFile } from './private-permissions.mjs';
 
 export function socketFor(directory) {
@@ -36,46 +36,11 @@ async function createHostFromSpec({ name, spec, directory, socketPath }) {
 
 export async function loadHosts({ directory, socketPath, configFile }) {
   socketPath ??= socketFor(directory);
-  const configured = configFile ? JSON.parse(readFileSync(resolve(configFile), 'utf8')).hosts : DEFAULT_HOST_SPECS;
-  // 桌面接入安装动态注册的成员宿主(隐藏引擎);文件不存在时为空表。
-  const specs = { ...configured, ...readDesktopHostSpecs(directory) };
+  const specs = configFile ? JSON.parse(readFileSync(resolve(configFile), 'utf8')).hosts : DEFAULT_HOST_SPECS;
   if (!specs || typeof specs !== 'object' || Array.isArray(specs)) throw new Error('宿主配置需要 hosts 对象');
   const hosts = new Map();
   for (const [name, spec] of Object.entries(specs)) hosts.set(name, await createHostFromSpec({ name, spec, directory, socketPath }));
   return hosts;
-}
-
-/**
- * 运行期把 `desktop-hosts.json` 的最新事实同步进内存宿主 Map:
- * - 新增或 spec 有更新的动态桌面宿主:实例化、校验后写入 hosts;
- * - 此前由该文件注册、现已移除的宿主:close 后摘除。
- * `state.names` / `state.signatures` 记录"由本文件注册"的键名与 spec 签名,
- * 只增删这些键;调用方注入的内置/测试宿主(如 fake / codex / claude)永不接管。
- */
-export async function syncDesktopHosts({ directory, socketPath, hosts, state }) {
-  const specs = readDesktopHostSpecs(directory);
-  for (const [name, spec] of Object.entries(specs)) {
-    const managed = state.names.has(name);
-    // 注入宿主优先:同名但非本文件加载的宿主不覆盖、不接管(测试常注入 fake)。
-    if (hosts.has(name) && !managed) continue;
-    const signature = JSON.stringify(spec);
-    if (managed && state.signatures.get(name) === signature) continue;
-    const host = await createHostFromSpec({ name, spec, directory, socketPath });
-    const previous = hosts.get(name);
-    hosts.set(name, host);
-    state.names.add(name);
-    state.signatures.set(name, signature);
-    if (previous && previous !== host) await previous.close?.();
-  }
-  for (const name of [...state.names]) {
-    if (Object.hasOwn(specs, name)) continue;
-    const previous = hosts.get(name);
-    hosts.delete(name);
-    state.names.delete(name);
-    state.signatures.delete(name);
-    await previous?.close?.();
-  }
-  return specs;
 }
 
 export async function startServer({ directory, port = 0, hosts, configFile }) {
@@ -129,24 +94,6 @@ export async function startServer({ directory, port = 0, hosts, configFile }) {
       hosts: hosts ?? await loadHosts({ directory, socketPath, configFile }),
       controlSocketPath: socketPath,
     });
-    // 运行期热同步:HTTP/RPC 的桌面安装/移除完成后调用,不重启服务即可见。
-    // 只接管从 desktop-hosts.json 加载的动态桌面宿主;调用方注入的宿主(内置/测试)不接管。
-    const desktopHostState = { names: new Set(), signatures: new Map() };
-    if (!hosts) {
-      const loadedDesktopSpecs = readDesktopHostSpecs(directory);
-      for (const [name, spec] of Object.entries(loadedDesktopSpecs)) {
-        if (!bus.hosts.has(name)) continue;
-        desktopHostState.names.add(name);
-        desktopHostState.signatures.set(name, JSON.stringify(spec));
-      }
-    }
-    // 串行化:并发安装/移除时后一次同步必须看到前一次落盘后的最新事实。
-    let hostSyncQueue = Promise.resolve();
-    bus.syncDesktopHosts = () => {
-      const operation = hostSyncQueue.then(() => syncDesktopHosts({ directory, socketPath, hosts: bus.hosts, state: desktopHostState }));
-      hostSyncQueue = operation.catch(() => {});
-      return operation;
-    };
     ipc = net.createServer(socket => {
       socket.setEncoding('utf8');
       let receivedBytes = 0;
@@ -297,18 +244,10 @@ export async function handleRpc(bus, request) {
     return desktopApplicationStatus(bus.store);
   }
   if (request.op === 'desktop_verify') return verifyDesktopApplication(bus.store, request.kind, { confirmed: request.confirmed === true, socketPath: bus.controlSocketPath });
-  if (request.op === 'desktop_install') {
-    const result = await installDesktopIntegration(bus.store, request.kind, { socketPath: bus.controlSocketPath });
-    await bus.syncDesktopHosts?.();
-    return result;
-  }
+  if (request.op === 'desktop_install') return installDesktopIntegration(bus.store, request.kind, { socketPath: bus.controlSocketPath });
   if (request.op === 'desktop_disable') return disableDesktopApplication(bus.store, request.kind, { reason: request.reason ?? null });
   if (request.op === 'desktop_enable') return enableDesktopApplication(bus.store, request.kind);
-  if (request.op === 'desktop_remove') {
-    const result = removeDesktopApplication(bus.store, request.kind);
-    await bus.syncDesktopHosts?.();
-    return result;
-  }
+  if (request.op === 'desktop_remove') return removeDesktopApplication(bus.store, request.kind);
   if (request.op === 'bind_client_session') return bus.controlPlane.bindSession(request.binding, request.key, request.session, request.protocolVersion);
   if (request.op === 'tools') return bus.endpointTools(request.endpoint, request.key);
   if (request.op === 'tool') return bus.tool(request.endpoint, request.key, request.name, request.args, { turnId: request.turnId });

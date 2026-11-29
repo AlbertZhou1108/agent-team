@@ -1,6 +1,6 @@
 # Desktop applications are controller-only integrations
 
-Status: accepted
+Status: partially superseded by [ADR 0020](0020-cli-execution-and-desktop-controller-split.md)
 
 Desktop applications are integrated as External controllers, never as Members, because letting the user and an Agent interact directly inside a member's desktop client would bypass the Agent Team message model. A desktop host is Desktop-ready only when the same application installation also provides a Bundled execution engine that is usable for framework-owned member turns; a controller-only installation is not a supported desktop surface.
 

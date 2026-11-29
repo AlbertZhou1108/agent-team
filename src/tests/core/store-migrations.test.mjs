@@ -685,7 +685,7 @@ test('a v22 database widens the desktop kind enum without losing rows', t => {
   assert.throws(
     () => store.run(
       `INSERT INTO desktop_applications(id,kind,surface,install_path,created,updated)
-       VALUES('app3','workbuddy','desktop','/x',?,?)`,
+       VALUES('app3','unknown-app','desktop','/x',?,?)`,
       NOW, NOW,
     ),
     /CHECK/,
@@ -899,8 +899,8 @@ test('v28 database upgrades to v29 with dispatch_settings, tool_approvals and ad
 
   store = new Store(directory);
   try {
-    assert.equal(SCHEMA_VERSION, 29);
-    assert.equal(store.schemaVersion(), 29);
+    assert.ok(SCHEMA_VERSION >= 29);
+    assert.equal(store.schemaVersion(), SCHEMA_VERSION);
 
     assert.equal(store.get("SELECT approval_mode FROM groups WHERE id='g1'").approval_mode, 'auto');
     assert.equal(store.get("SELECT approval_mode FROM members WHERE id='m1'").approval_mode, null);
@@ -942,6 +942,63 @@ test('v28 database upgrades to v29 with dispatch_settings, tool_approvals and ad
           `${idx} 索引与新库直建不一致`,
         );
       }
+    } finally {
+      fresh.close();
+    }
+  } finally {
+    store.close();
+  }
+});
+
+test('v29 database upgrades to v30 allowing workbuddy in desktop_applications', t => {
+  const directory = tempDir(t);
+  const freshDirectory = tempDir(t);
+  let store = new Store(directory);
+
+  const currentDdl = store.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='desktop_applications'").sql;
+  const v29Ddl = currentDdl.replace(",'workbuddy'", '');
+  assert.doesNotMatch(v29Ddl, /workbuddy/, '测试夹具必须确实降级为 v29 四宿主 CHECK 约束');
+
+  store.db.exec(`
+    PRAGMA foreign_keys = OFF;
+    DROP TABLE desktop_applications;
+    ${v29Ddl};
+    PRAGMA foreign_keys = ON;
+  `);
+  store.run(
+    "INSERT INTO desktop_applications(id,kind,surface,install_path,bundle_version,readiness,created,updated) VALUES('app-codex','codex','desktop','/Applications/Codex.app','26.1111','available',?,?)",
+    NOW, NOW,
+  );
+  store.run("INSERT INTO external_principals(id,name,created,updated) VALUES('p1','User',?,?)", NOW, NOW);
+  store.run(
+    "INSERT INTO external_client_bindings(id,principal_id,name,host,key_hash,declared_capabilities,status,created,updated,app_id,surface,binding_kind) VALUES('b1','p1','Codex App','codex','kh1','[]','active',?,?,'app-codex','desktop','activation')",
+    NOW, NOW,
+  );
+  store.setSchemaVersion(29);
+  store.close();
+
+  store = new Store(directory);
+  try {
+    assert.equal(SCHEMA_VERSION, 30);
+    assert.equal(store.schemaVersion(), 30);
+    assert.equal(store.get("SELECT kind FROM desktop_applications WHERE id='app-codex'").kind, 'codex');
+    assert.equal(store.get("SELECT app_id FROM external_client_bindings WHERE id='b1'").app_id, 'app-codex');
+
+    store.run(
+      "INSERT INTO desktop_applications(id,kind,surface,install_path,bundle_version,readiness,created,updated) VALUES('app-wb','workbuddy','desktop','/Applications/WorkBuddy AI.app','5.11.7','available',?,?)",
+      NOW, NOW,
+    );
+    assert.equal(store.get("SELECT kind FROM desktop_applications WHERE id='app-wb'").kind, 'workbuddy');
+    assert.deepEqual(store.db.prepare('PRAGMA foreign_key_check').all(), []);
+
+    const fresh = new Store(freshDirectory);
+    try {
+      const normalize = sql => sql.replace(/^CREATE TABLE "([^"]+)"/, 'CREATE TABLE $1').replace(/\s+/g, ' ').trim();
+      assert.equal(
+        normalize(store.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='desktop_applications'").sql),
+        normalize(fresh.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='desktop_applications'").sql),
+        'desktop_applications 迁移 DDL 必须与新库直建一致',
+      );
     } finally {
       fresh.close();
     }

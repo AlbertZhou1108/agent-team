@@ -4,9 +4,9 @@
 
 ## Prepare an AI Tool
 
-Current source supports Codex, Claude Code, DSH, or ZCode installed locally as team members. Install at least one tool and complete its own login, model provider configuration, and quota setup—you do not need all four. WorkBuddy can attach as an External MCP controller, not as a spawned team member.
+Current source supports standalone CLIs (Codex, Claude Code, or DSH) installed locally as team execution members. Install at least one CLI and complete its own login, model provider configuration, and quota setup—you do not need all three. Desktop apps (Codex, Claude, DSH, ZCode, and WorkBuddy / WorkBuddy AI) integrate strictly as External MCP controllers rather than spawned team members.
 
-The v0.5.0 release packages predate ZCode member support and WorkBuddy controller registration; use current source (or a newer release) for those hosts. See [Host Configuration & Adapters](host-adapters.md) for host differences.
+The v0.5.0 release packages predate WorkBuddy integration and the CLI-execution / desktop-controller split; use current source (or a newer release) for those hosts. See [Host Configuration & Adapters](host-adapters.md) for host differences.
 
 Agent Team provides team communication and coordination around these tools without managing their accounts. "Available" means the adapter can talk to the host CLI—not a guarantee that the next model turn or quota check will succeed. Probes do not send model prompts.
 

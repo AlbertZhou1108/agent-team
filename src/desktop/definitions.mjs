@@ -219,6 +219,35 @@ export const DESKTOP_DEFINITIONS = new Map([
     // zcode.cjs 是经 Node/Electron 驱动的 CommonJS 入口模块,不是独立 --version CLI。
     engineVersionArgs: null,
   }],
+  ['workbuddy', {
+    label: 'WorkBuddy',
+    bundleCandidates: context => {
+      const roots = rootsOf(context);
+      if (context.platform === 'darwin') {
+        return uniqueStrings(roots.flatMap(root => [join(root, 'WorkBuddy AI.app'), join(root, 'WorkBuddy.app')]));
+      }
+      if (context.platform === 'win32') {
+        return uniqueStrings(roots.flatMap(root => [join(root, 'WorkBuddy AI'), join(root, 'WorkBuddy')]));
+      }
+      return uniqueStrings(roots.flatMap(root => [
+        join(root, 'WorkBuddy AI'),
+        join(root, 'WorkBuddy'),
+        join(root, 'workbuddy-ai'),
+        join(root, 'workbuddy'),
+      ]));
+    },
+    isValidBundle: bundlePath => hasAny(bundlePath, [
+      'Contents/Info.plist',
+      'WorkBuddy AI.exe',
+      'WorkBuddy.exe',
+      'workbuddy-ai',
+      'workbuddy',
+      'resources/app.asar',
+    ]),
+    engineCandidates: () => [],
+    engineVersionArgs: null,
+    lifecycleNote: '首次写入 MCP 配置后需重启 WorkBuddy 并在「MCP 服务管理」中点击「信任」启用；保持 Pull-only。',
+  }],
 ]);
 
 export function desktopDefinition(kind, { definitions = DESKTOP_DEFINITIONS } = {}) {

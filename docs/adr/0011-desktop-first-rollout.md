@@ -1,6 +1,6 @@
 # Desktop is the primary client path
 
-Status: accepted
+Status: partially superseded by [ADR 0020](0020-cli-execution-and-desktop-controller-split.md)
 
 The normal user path is an installed Desktop-ready application plus Agent Team. The existing CLI member path remains available for developers, automation, and special environments, but it is transitional and will be documented as deprecated as the desktop path matures. Desktop discovery is automatic and all-or-nothing: an application is listed as ready only after both its controller connection and Bundled execution engine pass verification. Before the first background member use, the product explicitly states that the application's account and quota may be consumed while its window is closed.
 

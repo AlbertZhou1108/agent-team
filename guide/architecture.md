@@ -11,8 +11,8 @@
   <img alt="Agent Team 总览：本机多 Agent 协作总线" src="../assets/architecture/overview-light.png">
 </picture>
 
-- 程序与用户数据分离，模型认证和执行由宿主独立子进程负责，不托管进服务进程内存；宿主调用模型时可能访问外部服务，不意味着完全离线。
-- ZCode 是桌面应用携带的内置 CLI；WorkBuddy 是外部 MCP 主控，不作为成员工厂启动。项目自己的 Electron 桌面窗口只是第一方面板入口（`loadURL(instance.url)`），不是模型宿主。
+- 程序与用户数据分离，模型认证和执行由独立 CLI 子进程负责（成员执行层固定为 Codex CLI / Claude Code CLI / DSH CLI 三家），不托管进服务进程内存；宿主调用模型时可能访问外部服务，不意味着完全离线。
+- Codex / Claude / DSH / ZCode / WorkBuddy（含 WorkBuddy AI）的桌面应用定位为外部主控（External controller），不作为成员工厂或 `*-desktop` 动态成员宿主启动（[ADR 0020](../docs/adr/0020-cli-execution-and-desktop-controller-split.md)）。项目自己的 Electron 桌面窗口只是第一方面板入口（`loadURL(instance.url)`），不是模型宿主。
 
 ## 启动、单实例与三入口接入
 

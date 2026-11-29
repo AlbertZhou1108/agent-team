@@ -16,7 +16,6 @@ import { createCodexHost, CODEX_TRAITS } from '../../drivers/codex/index.mjs';
 import { memberExecutionCapabilities, browserToolCapability } from '../../hosts/execution.mjs';
 import { createClaudeHost, CLAUDE_TRAITS } from '../../drivers/claude/index.mjs';
 import { createDshHost, DSH_TRAITS } from '../../drivers/dsh/index.mjs';
-import { createZcodeHost, ZCODE_TRAITS } from '../../drivers/zcode/index.mjs';
 import { execFileSync } from 'node:child_process';
 import { validateTool } from '../../tools/registry.mjs';
 
@@ -1219,7 +1218,7 @@ test('read-only exposes read, and only codex keeps a read-only shell', () => {
   assert.deepEqual(codex.capabilities, ['exec.read', 'exec.shell']);
   assert.match(codex.reason, /只读沙箱/);
 
-  for (const traits of [DSH_TRAITS, ZCODE_TRAITS, CLAUDE_TRAITS]) {
+  for (const traits of [DSH_TRAITS, CLAUDE_TRAITS]) {
     const result = memberExecutionCapabilities(traits, { mode: 'read-only', allowShell: true });
     assert.deepEqual(result.capabilities, ['exec.read']);
     assert.equal(result.reason, '群策略只允许读取');
@@ -1234,7 +1233,7 @@ test('codex degrades the whole class to communication without shell', () => {
 });
 
 test('workspace-write keeps files, and shell follows allowShell', () => {
-  for (const traits of [DSH_TRAITS, ZCODE_TRAITS]) {
+  for (const traits of [DSH_TRAITS]) {
     const withShell = memberExecutionCapabilities(traits, { mode: 'workspace-write', allowShell: true });
     assert.equal(withShell.effectivePolicy, 'workspace-write');
     assert.deepEqual(withShell.capabilities, [...FULL, 'exec.shell']);
@@ -1243,11 +1242,6 @@ test('workspace-write keeps files, and shell follows allowShell', () => {
     const withoutShell = memberExecutionCapabilities(traits, { mode: 'workspace-write', allowShell: false });
     assert.deepEqual(withoutShell.capabilities, FULL);
   }
-});
-
-test('zcode explains a shell-less workspace-write differently', () => {
-  const result = memberExecutionCapabilities(ZCODE_TRAITS, { mode: 'workspace-write', allowShell: false });
-  assert.equal(result.reason, '未启用 shell；执行边界依赖 ZCode 会话权限模式');
 });
 
 test('claude on windows degrades to read-only', () => {
@@ -1295,16 +1289,15 @@ test('codex reports native browser access only when the member policy authorizes
 
 const BROWSER_SERVER = { name: 'playwright', config: { command: 'npx', args: ['@playwright/mcp'] } };
 
-/** 三家无原生浏览器开关的宿主：探测结果只能来自注入的 browserProbe，单元测试不读真实用户配置。 */
+/** 无原生浏览器开关的 CLI 成员宿主：探测结果只能来自注入的 browserProbe，单元测试不读真实用户配置。 */
 function probedHosts(browserProbe) {
   return [
     ['claude', createClaudeHost({ command: 'claude', browserProbe })],
     ['dsh', createDshHost({ command: 'dsh', browserProbe })],
-    ['zcode', createZcodeHost({ command: 'zcode', browserProbe })],
   ];
 }
 
-test('claude/dsh/zcode report browser access only when the probe finds a real browser MCP', () => {
+test('claude/dsh report browser access only when the probe finds a real browser MCP', () => {
   let calls = 0;
   const browserProbe = () => { calls += 1; return { servers: [BROWSER_SERVER], reason: null }; };
   for (const [name, host] of probedHosts(browserProbe)) {
@@ -1327,7 +1320,7 @@ test('claude/dsh/zcode report browser access only when the probe finds a real br
   }
 });
 
-test('claude/dsh/zcode keep browser false and pass through the probe reason', () => {
+test('claude/dsh keep browser false and pass through the probe reason', () => {
   const browserProbe = () => ({ servers: [], reason: '已开启授权，但未发现浏览器 MCP' });
   for (const [name, host] of probedHosts(browserProbe)) {
     const result = host.executionCapabilities({ mode: 'read-only', allowShell: false, allowBrowser: true });

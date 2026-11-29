@@ -172,6 +172,7 @@ export function migrateSchema(store, fromVersion) {
     if (fromVersion < 27) migrateV27(store);
     if (fromVersion < 28) migrateV28(store);
     if (fromVersion < 29) migrateV29(store);
+    if (fromVersion < 30) migrateV30(store);
 }
 
   // v19: 能力声明即有效——删除从未真正写入探测结果的 probed_capabilities。
@@ -433,6 +434,42 @@ export function migrateV29(store) {
       ensureColumn('groups', 'approval_mode', "TEXT NOT NULL DEFAULT 'auto' CHECK(approval_mode IN ('auto','ask'))");
       ensureColumn('members', 'approval_mode', "TEXT DEFAULT NULL CHECK(approval_mode IN ('auto','ask'))");
       ensureColumn('panel_agents', 'approval_mode', "TEXT NOT NULL DEFAULT 'auto' CHECK(approval_mode IN ('auto','ask'))");
+    });
+  }
+
+  // v30:桌面主控与 CLI 执行分离——desktop_applications.kind 纳入 'workbuddy'
+  // (兼容 WorkBuddy / WorkBuddy AI)；保留历史 engine_* 列以兼容存量数据库。
+
+export function migrateV30(store) {
+    store.transaction(() => {
+      const tableSql = store.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='desktop_applications'")?.sql ?? '';
+      if (tableSql.includes("'workbuddy'")) return;
+      const columns = store.all('PRAGMA table_info(desktop_applications)').map(column => column.name);
+      if (!columns.length) return;
+      store.db.exec(`CREATE TABLE desktop_applications_v30(
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL CHECK(kind IN ('codex','dsh','claude','zcode','workbuddy')),
+          surface TEXT NOT NULL DEFAULT 'desktop' CHECK(surface IN ('cli','desktop')),
+          install_path TEXT,
+          engine_path TEXT,
+          engine_version TEXT,
+          readiness TEXT NOT NULL DEFAULT 'unavailable' CHECK(readiness IN ('available','unavailable')),
+          pull_only INTEGER NOT NULL DEFAULT 0,
+          controller_state TEXT,
+          engine_state TEXT,
+          diagnostics TEXT,
+          fingerprint TEXT,
+          verified_at TEXT,
+          lifecycle_note TEXT,
+          created TEXT NOT NULL,
+          updated TEXT NOT NULL,
+          user_disabled INTEGER NOT NULL DEFAULT 0,
+          disabled_reason TEXT,
+          bundle_version TEXT,
+          UNIQUE(kind,surface,install_path));
+        INSERT INTO desktop_applications_v30(${columns.join(',')}) SELECT ${columns.join(',')} FROM desktop_applications;
+        DROP TABLE desktop_applications;
+        ALTER TABLE desktop_applications_v30 RENAME TO desktop_applications;`);
     });
   }
 

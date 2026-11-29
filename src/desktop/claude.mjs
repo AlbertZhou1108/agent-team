@@ -135,7 +135,6 @@ export async function installClaudeDesktopIntegration(store, {
 // --- 验证策略(真实运行消耗模型额度;由额度确认门保护) -----------------------
 
 const CONTROLLER_CHECK_PROMPT = '你是 Agent Team 桌面接入验证会话。调用一次 control_protocol 工具,把返回 JSON 里的 version 数字原样写在最终回复里,不要做其他事情。';
-const ENGINE_CHECK_PROMPT = '只回复两个字符:OK';
 
 function runEngineTurn({ enginePath, workspace, spawnTracked, timeoutMs, args, env = {} }) {
   return new Promise((resolve, reject) => {
@@ -157,16 +156,6 @@ function runEngineTurn({ enginePath, workspace, spawnTracked, timeoutMs, args, e
 
 export function claudeDesktopVerification() {
   return {
-    async verifyEngine({ workspace, detection, spawnTracked, timeoutMs }) {
-      const output = await runEngineTurn({
-        enginePath: detection.enginePath,
-        workspace,
-        spawnTracked,
-        timeoutMs,
-        args: ['-p', ENGINE_CHECK_PROMPT],
-      });
-      return { ok: /ok/i.test(output), detail: '内嵌引擎完成短任务' };
-    },
     async verifyController({ store, workspace, detection, spawnTracked, socketPath, timeoutMs }) {
       if (!socketPath) return { ok: false, reason: '总线 socket 不可用,无法配置验证 MCP' };
       const temp = createExternalIdentity(store, {
@@ -193,7 +182,7 @@ export function claudeDesktopVerification() {
         }), { mode: 0o600 });
         try {
           const output = await runEngineTurn({
-            enginePath: detection.enginePath,
+            enginePath: detection.enginePath || 'claude',
             workspace,
             spawnTracked,
             timeoutMs,
@@ -202,7 +191,7 @@ export function claudeDesktopVerification() {
           return {
             ok: /version|1/.test(output),
             detail: '主控工具可调用(应用级连接)',
-            // Claude 桌面没有已验证的同会话唤醒:引擎可用也保持 Pull-only(ADR 0011)。
+            // Claude 桌面没有已验证的同会话唤醒:保持 Pull-only(ADR 0011)。
             wake: { available: false },
           };
         } finally {

@@ -35,9 +35,7 @@ export function desktopRoutes(context) {
             if (!(request.headers['content-type'] ?? '').startsWith('application/json')) return fail(415, '需要 application/json');
             const body = await readJsonBody(request);
             if (!body || typeof body.kind !== 'string') return fail(400, '需要应用类型');
-            const result = await installDesktopIntegration(bus.store, body.kind, { socketPath: bus.controlSocketPath });
-            await bus.syncDesktopHosts?.();
-            return result;
+            return installDesktopIntegration(bus.store, body.kind, { socketPath: bus.controlSocketPath });
         } },
         { methods: ['POST'], archived: false, matches: url => url.pathname === '/api/desktop/disable', handle: async () => {
             if (!(request.headers['content-type'] ?? '').startsWith('application/json')) return fail(415, '需要 application/json');
@@ -55,9 +53,7 @@ export function desktopRoutes(context) {
             if (!(request.headers['content-type'] ?? '').startsWith('application/json')) return fail(415, '需要 application/json');
             const body = await readJsonBody(request);
             if (!body || typeof body.kind !== 'string') return fail(400, '需要应用类型');
-            const result = removeDesktopApplication(bus.store, body.kind);
-            await bus.syncDesktopHosts?.();
-            return result;
+            return removeDesktopApplication(bus.store, body.kind);
         } },
         { methods: ["POST"], archived: false, matches: url => (/^\/api\/hosts\/([^/]+)\/install$/.test(url.pathname)), handle: async () => {
                 let value;

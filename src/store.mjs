@@ -64,6 +64,7 @@ export class Store {
   migrateV22() { return migrations.migrateV22(this); }
   migrateV23() { return migrations.migrateV23(this); }
   migrateV24() { return migrations.migrateV24(this); }
+  migrateV30() { return migrations.migrateV30(this); }
   migrate() { return migrations.migrate(this); }
   migrateAttachments() { return migrations.migrateAttachments(this); }
   migrateAgentTasks() { return migrations.migrateAgentTasks(this); }

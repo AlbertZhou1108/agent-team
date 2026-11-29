@@ -14,7 +14,7 @@ npm start -- connect --data /你的框架数据目录 \
   --workspace /允许创建团队的工作目录
 ```
 
-命令会按 [definitions.mjs](../src/hosts/definitions.mjs) 为已知宿主安装或检查 Skill：Codex、Claude Code、WorkBuddy 使用各自的副本目录，DSH、ZCode 使用共享的 `~/.agents/skills/agent-team` 入口。输出包含 principal、binding、有效能力、Skill 内容哈希和可直接写入宿主 MCP 配置的 `mcp.agent_team` 配置。重复执行同一 `--principal` + `--client` 会轮换连接凭据，旧 Skill 目录保存在同级 `.backup-*` 路径。未知宿主用 `--skill-root` 指定安装目录，或用 `--no-install-skill` 跳过。
+命令会按 [definitions.mjs](../src/hosts/definitions.mjs) 为已知宿主安装或检查 Skill：Codex、Claude Code、WorkBuddy（自动识别 `~/.workbuddy-ai` 与旧版 `~/.workbuddy`）使用各自的副本目录，DSH、ZCode 使用共享的 `~/.agents/skills/agent-team` 入口；其中 ZCode 与 WorkBuddy 为仅主控的外部接入，仅 Codex / Claude / DSH 的独立 CLI 担任团队成员。输出包含 principal、binding、有效能力、Skill 内容哈希和可直接写入宿主 MCP 配置的 `mcp.agent_team` 配置。重复执行同一 `--principal` + `--client` 会轮换连接凭据，旧 Skill 目录保存在同级 `.backup-*` 路径。未知宿主用 `--skill-root` 指定安装目录，或用 `--no-install-skill` 跳过。
 
 `--workspace` 是可创建团队的根目录；当前连接默认允许 communication/read-only/workspace-write，但每次 `team_create` 仍要显式选择策略。外部主控不能指定该根目录之外的团队工作区。
 

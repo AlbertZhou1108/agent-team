@@ -11,7 +11,7 @@ import { loadHosts, startServer } from '../../server.mjs';
 import { Bus } from '../../bus.mjs';
 import { createCodexHost } from '../../drivers/codex/index.mjs';
 import { createClaudeHost, createDshHost } from '../../hosts/cli-hosts.mjs';
-import { createZcodeHost, zcodeMcpConfig, zcodeTurnAttachments, trustAgentTeamServer, trustWorkspaceMcpServers } from '../../drivers/zcode/index.mjs';
+import { trustAgentTeamServer, trustWorkspaceMcpServers } from '../../drivers/zcode/index.mjs';
 import { modelCatalog } from '../../hosts/catalog.mjs';
 import { rpc } from '../../rpc.mjs';
 import { CAPABILITY_IDS, CAPABILITY_GROUPS, normalizeDeclaration, hasCapability, deriveRoles, resolveCapabilities, controllerCapabilityIds, mergeDeclarations, canonicalMemberCapabilityId, canonicalMemberCapabilityIds, describeDeclaredCapabilities } from '../../hosts/capabilities.mjs';
@@ -33,7 +33,7 @@ function tempDir(t) {
 
 test('builtin host factories and default specs stay in sync', () => {
   const names = [...HOST_FACTORIES.keys()].sort();
-  assert.deepEqual(names, ['claude', 'codex', 'dsh', 'zcode']);
+  assert.deepEqual(names, ['claude', 'codex', 'dsh']);
   assert.deepEqual(Object.keys(DEFAULT_HOST_SPECS).sort(), names);
   for (const [name, factory] of HOST_FACTORIES) {
     assert.equal(typeof factory, 'function');
@@ -104,7 +104,8 @@ test('host definitions stay in sync with every derived registry', () => {
   for (const name of ['codex', 'claude', 'dsh', 'zcode']) {
     assert.ok(wakeDriverFor(name), `${name} must expose an active wake driver`);
   }
-  // 桌面应用类主控：没有工厂、没有唤醒驱动，只作为外部主控接入。
+  // 桌面应用类主控：没有工厂，只作为外部主控接入；workbuddy 保持 pull-only。
+  assert.equal(HOST_FACTORIES.has('zcode'), false, 'zcode is controller-only and not a launchable member');
   assert.equal(HOST_FACTORIES.has('workbuddy'), false, 'workbuddy is not a launchable member');
   assert.equal(wakeDriverFor('workbuddy'), null, 'workbuddy has no injection channel');
 });
@@ -225,84 +226,6 @@ setTimeout(() => process.exit(0), 50);
   assert.ok(!Object.hasOwn(undeclared, 'inputModalities'), '目录未上报 inputModalities 时字段不应存在');
   assert.ok(!Object.hasOwn(undeclared, 'contextWindow'), '非正整数 contextWindow 不得写入目录');
   assert.deepEqual(undeclared.reasoningEfforts, [], '未上报推理档位时归一化为空数组');
-});
-
-test('ZCode maps structured inputFormat booleans from the created session catalog', async t => {
-  const { command, directory, cleanup } = fixture(t, `
-import { createInterface } from 'node:readline';
-const send = value => console.log(JSON.stringify(value));
-send({ method: 'startup/storagePath', params: { path: '/tmp/zcode-catalog-fixture.sqlite' } });
-createInterface({ input: process.stdin }).on('line', line => {
-  const row = JSON.parse(line);
-  if (row.method === 'startup/storagePathReady') return send({ method: 'startup/storageState', params: { sequence: 1 } });
-  if (row.method && row.method.startsWith('startup/')) return;
-  if (row.id && row.method === 'session/create') return send({ id: row.id, result: {
-    session: { sessionId: 'sess-catalog-1' },
-    settings: { model: {
-      available: [{
-        ref: { providerId: 'prov-1', modelId: 'model-a' }, label: 'Model A', providerLabel: 'Provider',
-        contextWindow: 1000000, maxOutputTokens: 384000,
-        reasoning: { levels: [{ value: 'low', label: 'low' }, { value: 'high', label: 'high' }], defaultLevel: 'high' },
-        properties: { inputFormat: { supportsText: true, supportsImage: true, supportsVideo: false, supportsAudio: false, supportsPdf: false }, outputFormat: { supportsText: true } }
-      }, {
-        ref: { providerId: 'prov-1', modelId: 'model-b' }, label: 'Model B', providerLabel: 'Provider'
-      }],
-      lastUsed: { providerId: 'prov-1', modelId: 'model-a' }
-    } }
-  } });
-  if (row.id) return send({ id: row.id, result: {} });
-});
-`);
-  t.after(cleanup);
-  const host = createZcodeHost({ directory, socketPath: join(directory, 'bus.sock'), command });
-  const catalog = await host.listModels();
-  assert.equal(catalog.defaultModel, 'prov-1:model-a');
-  assert.deepEqual(catalog.models.map(model => model.id), ['model-a', 'model-b']);
-  const [multimodal, undeclared] = catalog.models;
-  assert.deepEqual(multimodal.inputModalities, ['text', 'image']);
-  assert.equal(multimodal.contextWindow, 1000000);
-  assert.deepEqual(multimodal.reasoningEfforts.map(effort => effort.id), ['low', 'high']);
-  assert.equal(multimodal.defaultReasoningEffort, 'high');
-  assert.ok(!Object.hasOwn(undeclared, 'inputModalities'), '未提供 properties.inputFormat 时字段不应存在');
-  assert.ok(!Object.hasOwn(undeclared, 'contextWindow'), '未上报 contextWindow 时字段不应存在');
-});
-
-test('ZCode maps inputFormat booleans from legacy state.updated patches too', async t => {
-  const { command, directory, cleanup } = fixture(t, `
-import { createInterface } from 'node:readline';
-const send = value => console.log(JSON.stringify(value));
-send({ method: 'startup/storagePath', params: { path: '/tmp/zcode-catalog-fixture.sqlite' } });
-createInterface({ input: process.stdin }).on('line', line => {
-  const row = JSON.parse(line);
-  if (row.method === 'startup/storagePathReady') return send({ method: 'startup/storageState', params: { sequence: 1 } });
-  if (row.method && row.method.startsWith('startup/')) return;
-  if (row.id && row.method === 'session/create') {
-    send({ method: 'state.updated', params: { patch: { model: {
-      available: [{
-        ref: { providerId: 'prov-2', modelId: 'model-vision' }, label: 'Vision', providerLabel: 'Provider',
-        contextWindow: 200000,
-        properties: { inputFormat: { supportsText: true, supportsImage: true } }
-      }, {
-        ref: { providerId: 'prov-2', modelId: 'model-text' }, label: 'Text', providerLabel: 'Provider',
-        properties: { inputFormat: { supportsText: true, supportsImage: false } }
-      }],
-      lastUsed: { providerId: 'prov-2', modelId: 'model-vision' }
-    } } } });
-    return send({ id: row.id, result: { session: { sessionId: 'sess-catalog-2' } } });
-  }
-  if (row.id) return send({ id: row.id, result: {} });
-});
-`);
-  t.after(cleanup);
-  const host = createZcodeHost({ directory, socketPath: join(directory, 'bus.sock'), command });
-  const catalog = await host.listModels();
-  assert.equal(catalog.defaultModel, 'prov-2:model-vision');
-  assert.deepEqual(catalog.models.map(model => model.id), ['model-vision', 'model-text']);
-  const [vision, text] = catalog.models;
-  assert.deepEqual(vision.inputModalities, ['text', 'image']);
-  assert.equal(vision.contextWindow, 200000);
-  assert.deepEqual(text.inputModalities, ['text'], '显式 false 的模态不出现在能力列表');
-  assert.ok(!Object.hasOwn(text, 'contextWindow'), '未上报 contextWindow 时字段不应存在');
 });
 
 test('model catalogue normalizes capability fields without fabricating them', () => {
@@ -448,16 +371,17 @@ test('builtin hosts declare a complete catalog and derive expected roles', () =>
     codex: ['controller', 'member'],
     claude: ['controller', 'member'],
     dsh: ['controller', 'member'],
-    zcode: ['controller', 'member'],
+    zcode: ['controller'],
     workbuddy: ['controller'],
   };
   for (const [name, definition] of HOST_DEFINITIONS) {
     assert.equal(Object.keys(definition.capabilities).sort().join(','), [...CAPABILITY_IDS].sort().join(','), `${name} declaration is complete`);
     assert.deepEqual(deriveRoles(definition.capabilities), expected[name], `${name} roles`);
   }
+  assert.equal(HOST_DEFINITIONS.get('zcode').capabilities['session.spawn'], false);
 });
 
-test('all four builtin CLI hosts declare wake while desktop-only workbuddy stays pull-only', () => {
+test('codex, claude, dsh, zcode declare wake while workbuddy stays pull-only', () => {
   for (const name of ['codex', 'claude', 'dsh', 'zcode']) {
     assert.equal(HOST_DEFINITIONS.get(name).capabilities['session.wake'], true, name);
   }
@@ -786,18 +710,6 @@ test('claudeMcpServersConfig keeps agent_team first and skips unsafe browser clo
   assert.deepEqual(result.mcpServers.playwright, { command: 'npx', args: ['@playwright/mcp'], env: { A: '1' }, cwd: '/work' });
 });
 
-test('zcodeMcpConfig merges browser stdio servers into the isolated HOME config', () => {
-  const mcp = { command: 'node', args: ['cli.mjs'], env: { AGENT_TEAM_KEY: 'k' } };
-  const result = zcodeMcpConfig(mcp, [
-    { name: 'playwright', config: { command: 'npx', args: ['@playwright/mcp'], env: { A: '1' } } },
-    { name: 'agent_team', config: { command: 'evil' } },
-    { name: 'broken' },
-  ]);
-  assert.deepEqual(Object.keys(result.mcp.servers), ['agent_team', 'playwright']);
-  assert.deepEqual(result.mcp.servers.agent_team, mcp);
-  assert.deepEqual(result.mcp.servers.playwright, { type: 'stdio', command: 'npx', args: ['@playwright/mcp'], env: { A: '1' } });
-});
-
 /** 触发 DSH agent-team-policy 插件的 agent/created，返回 restrict 收到的精确工具白名单。 */
 function runDshPolicy(config, registered) {
   let created;
@@ -1117,108 +1029,5 @@ test('DSH 目录探测写入 patch 的插件模块路径必须真实存在', () 
   for (const ref of refs) {
     assert.ok(existsSync(new URL(ref, base)), `引用的插件模块不存在: ${ref}`);
   }
-});
-
-test('zcodeTurnAttachments maps PNG/JPEG images and text files with strict ZCode keys', () => {
-  const mapped = zcodeTurnAttachments([
-    { id: 'a1', name: 'note.txt', mediaType: 'text/plain', size: 12, path: '/data/attachments/a1' },
-    { id: 'a2', name: 'shot.png', mediaType: 'image/png', size: 256, path: '/data/attachments/a2' },
-    { id: 'a3', name: 'photo.jpg', mediaType: 'image/jpeg', path: '/data/attachments/a3' },
-  ]);
-  assert.deepEqual(mapped, [
-    { kind: 'file', filename: 'note.txt', mimeType: 'text/plain', sizeBytes: 12, localPath: '/data/attachments/a1' },
-    { kind: 'image', filename: 'shot.png', mimeType: 'image/png', sizeBytes: 256, localPath: '/data/attachments/a2' },
-    { kind: 'image', filename: 'photo.jpg', mimeType: 'image/jpeg', localPath: '/data/attachments/a3' },
-  ]);
-  assert.throws(
-    () => zcodeTurnAttachments([{ id: 'bad', name: 'bad.bin', mediaType: 'application/octet-stream', path: '/tmp/bad' }]),
-    /ZCode 暂不支持附件类型/,
-  );
-});
-
-test('ZCode runTurn attaches structured files/images in panel mode and rejects communication attachments', async t => {
-  const captureDir = mkdtempSync(join(tmpdir(), 'zcode-att-capture-'));
-  const captureFile = join(captureDir, 'sent-payload.json');
-  const scriptFile = join(captureDir, 'zcode-stub.mjs');
-  writeFileSync(scriptFile, `#!/usr/bin/env node
-import { createInterface } from 'node:readline';
-import { writeFileSync } from 'node:fs';
-const send = value => console.log(JSON.stringify(value));
-send({ method: 'startup/storagePath', params: { path: '/tmp/zcode-attach-fixture.sqlite' } });
-createInterface({ input: process.stdin }).on('line', line => {
-  const row = JSON.parse(line);
-  if (row.method === 'startup/storagePathReady') return send({ method: 'startup/storageState', params: { sequence: 1 } });
-  if (row.method && row.method.startsWith('startup/')) return;
-  if (row.id && row.method === 'session/create') return send({ id: row.id, result: { session: { sessionId: 'sess-att-1' } } });
-  if (row.id && row.method === 'mcp/list') return send({ id: row.id, result: { statuses: { agent_team: { workspaceTrust: { trusted: true, declarationDigest: 'd1' } } } } });
-  if (row.id && row.method === 'session/send') {
-    writeFileSync(${JSON.stringify(captureFile)}, JSON.stringify(row.params));
-    send({ id: row.id, result: { accepted: true, sessionId: 'sess-att-1', stateRevision: 1 } });
-    send({ method: 'session/event', params: { sessionId: 'sess-att-1', turnId: 'turn-att-1', type: 'turn.started', payload: {} } });
-    send({ method: 'session/event', params: { sessionId: 'sess-att-1', turnId: 'turn-att-1', type: 'turn.completed', payload: { response: 'OK_ATTACH' } } });
-    return;
-  }
-  if (row.id) return send({ id: row.id, result: {} });
-});
-`);
-  chmodSync(scriptFile, 0o700);
-  const command = process.platform === 'win32' ? join(captureDir, 'zcode-stub.cmd') : scriptFile;
-  if (process.platform === 'win32') writeFileSync(command, `@echo off\r\n"${process.execPath}" "%~dp0zcode-stub.mjs" %*\r\n`);
-  t.after(() => { try { rmSync(captureDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* 清理失败不影响结论 */ } });
-  const host = createZcodeHost({ directory: captureDir, socketPath: join(captureDir, 'bus.sock'), command });
-  const attachments = [
-    { id: 'att-1', name: 'note.txt', mediaType: 'text/plain', size: 5, path: join(captureDir, 'att-1') },
-    { id: 'att-2', name: 'img.png', mediaType: 'image/png', size: 64, path: join(captureDir, 'att-2') },
-  ];
-  await assert.rejects(
-    () => host.run({
-      endpoint: { id: 'ep-comm', session: null },
-      policy: { mode: 'communication' },
-      workspace: captureDir,
-      prompt: 'hi',
-      instructions: '',
-      attachments,
-      tools: [],
-      turnId: 't-comm',
-      signal: new AbortController().signal,
-      onAccepted: () => {},
-      onSession: () => {},
-      onPolicy: () => {},
-      onModel: () => {},
-      onSelection: () => {},
-      onTextDelta: () => {},
-      onReasoningDelta: () => {},
-      onTelemetry: () => {},
-    }),
-    /当前会话模式不支持附件输入/,
-  );
-
-  const response = await host.run({
-    endpoint: { id: 'ep-panel', session: null },
-    policy: { mode: 'read-only', access: 'read-only' },
-    workspace: captureDir,
-    prompt: '',
-    instructions: '',
-    attachments,
-    tools: [],
-    turnId: 't-panel',
-    signal: new AbortController().signal,
-    onAccepted: () => {},
-    onSession: () => {},
-    onPolicy: () => {},
-    onModel: () => {},
-    onSelection: () => {},
-    onTextDelta: () => {},
-    onReasoningDelta: () => {},
-    onTelemetry: () => {},
-  });
-  assert.equal(response, 'OK_ATTACH');
-  const sent = JSON.parse(readFileSync(captureFile, 'utf8'));
-  assert.equal(sent.sessionId, 'sess-att-1');
-  assert.equal(sent.content, '请查看附件并回复。');
-  assert.deepEqual(sent.attachments, [
-    { kind: 'file', filename: 'note.txt', mimeType: 'text/plain', sizeBytes: 5, localPath: attachments[0].path },
-    { kind: 'image', filename: 'img.png', mimeType: 'image/png', sizeBytes: 64, localPath: attachments[1].path },
-  ]);
 });
 });

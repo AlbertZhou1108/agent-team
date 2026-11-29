@@ -4,36 +4,35 @@
 
 ## Built-in Integrations
 
-Currently four hosts can be spawned as team members, plus one desktop application registered strictly as an External controller:
+The execution plane and desktop controller plane are explicitly split ([ADR 0020](../../docs/adr/0020-cli-execution-and-desktop-controller-split.md)): only standalone CLIs (`codex`, `claude`, `dsh`) execute member and panel turns, while all five third-party desktop apps (Codex, Claude, DSH, ZCode, and WorkBuddy / WorkBuddy AI) integrate strictly as external MCP controllers:
 
 | Host | Underlying Form | Allowed Roles | Active Wake |
 | --- | --- | --- | --- |
-| Codex | Codex CLI `app-server --stdio` | Controller, Member | Supported |
-| Claude Code | Claude Code CLI | Controller, Member | Supported (CLI sessions; Claude Desktop stays pull-only) |
-| DSH | DSH CLI | Controller, Member | Supported |
-| ZCode | CLI bundled in ZCode desktop app | Controller, Member | Supported |
-| WorkBuddy | Desktop app, external MCP client | Controller only | Unsupported |
+| Codex | Codex CLI (`app-server --stdio` execution) / Codex Desktop (controller) | Controller, Member (CLI only) | Supported |
+| Claude Code | Claude Code CLI (execution) / Claude Desktop (controller) | Controller, Member (CLI only) | Supported (CLI sessions; Claude Desktop stays pull-only) |
+| DSH | DSH CLI (execution) / DeepSeek Harness Desktop (controller) | Controller, Member (CLI only) | Supported |
+| ZCode | ZCode desktop app & bundled `app-server` | Controller only | Supported (controller wake) |
+| WorkBuddy | WorkBuddy AI / WorkBuddy desktop app (`~/.workbuddy-ai` / `~/.workbuddy`) | Controller only | Unsupported (pull-only) |
 
-The first four are launched by member factories to hold roles and execute turns; WorkBuddy has no member factory or wake driver, so the framework cannot spawn or inject into it and only integrates via the generic MCP control channel. Codex, Claude Code CLI, DSH, and ZCode register active wake drivers; Claude Desktop and WorkBuddy stay on persistent inbox polling.
+Only the first three standalone CLIs are launched by member factories to hold roles and execute turns; desktop apps never register `*-desktop` member hosts, and ZCode / WorkBuddy have no member factory so they participate solely as external MCP controllers. Codex, Claude Code CLI, DSH, and ZCode register active wake drivers; Claude Desktop and WorkBuddy stay on persistent inbox polling.
 
-Host registration facts converge per host in [definitions.mjs](../../src/hosts/definitions.mjs): member factory, capabilities, telemetry declarations, active wake driver, skill directory, and controller session discovery are declared in one place and derived into each registry. `session.spawn` is derived from whether a member factory exists, and `session.wake` from whether a wake driver exists. Hosts own accounts, auth, model provider settings, and quotas; the framework provides team communication tools, turn context, and requested policies without managing host credentials.
+Host registration facts converge per host in [drivers/index.mjs](../../src/drivers/index.mjs) and [hosts/definitions.mjs](../../src/hosts/definitions.mjs): member factory, capabilities, telemetry declarations, active wake driver, skill directory, and controller session discovery are declared in one place and derived into each registry. `session.spawn` is derived from whether a member factory exists, and `session.wake` from whether a wake driver exists. Hosts own accounts, auth, model provider settings, and quotas; the framework provides team communication tools, turn context, and requested policies without managing host credentials.
 
-Pass `--hosts /path/hosts.json` to configure aliases, for example:
+Pass `--hosts /path/hosts.json` to configure execution host aliases, for example:
 
 ```json
 {
   "hosts": {
     "codex": { "adapter": "codex" },
-    "zcode": { "adapter": "zcode" },
     "writer": { "adapter": "claude" },
     "dsh": { "adapter": "dsh" }
   }
 }
 ```
 
-Aliases are the host names chosen by team members. `command` can specify an absolute CLI path; Codex, Claude Code, and ZCode accept `model` and `reasoningEffort` overrides per call without altering host account settings. Selected models must exist in the available catalog; models are never silently swapped, and omitting reasoning effort keeps host defaults.
+Aliases are the host names chosen by team members. `command` can specify an absolute CLI path; Codex and Claude Code accept `model` and `reasoningEffort` overrides per call without altering host account settings. Selected models must exist in the available catalog; models are never silently swapped, and omitting reasoning effort keeps host defaults.
 
-WorkBuddy is not a spawnable member and does not belong in this member-hosts config; register it as an External controller via `agent-team connect --host workbuddy`.
+ZCode and WorkBuddy are not spawnable members and do not belong in this member-hosts config; register desktop controllers via desktop integration or `agent-team connect --host <host>`.
 
 ## Layering & Unified Contract
 
@@ -60,13 +59,13 @@ The host subsystem is split into four unidirectional layers with strict boundari
 | `cancelProbe()` | Cancels and cleans up probe child processes owned by the adapter |
 | `listModels({ signal })` | Returns normalized model catalog entries with caching |
 
-Probes never send model prompts. Codex initializes `app-server` and reads its catalog; Claude runs its control init handshake; DSH uses a temporary overlay with task executors explicitly disabled; ZCode runs `app-server` startup handshake and lists sessions. Timeouts, cancellation, output caps, and cleanup live in [probe.mjs](../../src/host-runtime/probe.mjs) and [transports/](../../src/host-runtime/transports/).
+Probes never send model prompts. The three CLI execution hosts run lightweight probes: Codex initializes `app-server` and reads its catalog; Claude runs its control init handshake; DSH uses a temporary overlay with task executors explicitly disabled. ZCode and WorkBuddy / WorkBuddy AI act strictly as external desktop controllers: desktop verification checks the control-plane MCP handshake or controller channel without running member turns or model catalog probes. Timeouts, cancellation, output caps, and cleanup live in [probe.mjs](../../src/host-runtime/probe.mjs) and [transports/](../../src/host-runtime/transports/).
 
 Protocols depend on host versions. A passing probe does not prove account quota, online inference, or that the next turn will succeed; runtime host errors are surfaced to the user without auto-login, config edits, or silent business-message replay.
 
 ## ZCode Desktop App Launch & Layout Compatibility
 
-ZCode controller wake, member execution, and model catalog probes all speak `zcode.cjs app-server --stdio` (ZCode Protocol in [zcode/protocol.mjs](../../src/drivers/zcode/protocol.mjs) atop `json-rpc-stdio.mjs`, launch resolution in `resolveZcodeLaunch` inside [zcode/wake.mjs](../../src/drivers/zcode/wake.mjs)). Desktop app updates change the embedded CLI's directory layout and Electron restrictions, which the adapter handles automatically:
+ZCode controller wake and desktop verification speak `zcode.cjs app-server --stdio` (ZCode Protocol in [zcode/protocol.mjs](../../src/drivers/zcode/protocol.mjs) atop `json-rpc-stdio.mjs`, launch resolution in `resolveZcodeLaunch` inside [zcode/wake.mjs](../../src/drivers/zcode/wake.mjs)). Desktop app updates change the embedded `app-server` directory layout and Electron restrictions, which the adapter handles automatically:
 
 - **Layout detection**: `detectZcodeLayout(appRoot)` distinguishes older `Resources/glm/provider/` from newer `Resources/config/provider/` layouts.
 - **Legacy layout**: Launches with the Electron binary + `ELECTRON_RUN_AS_NODE=1`.
@@ -77,10 +76,10 @@ Troubleshooting notes:
 - Errors citing missing built-in provider config or session model outside Provider Registry point to layout detection mismatches between `zcode-builtin.json` and `detectZcodeLayout`.
 - `Node.js environment variables are disabled because this process is invoked by other apps` reflects Electron's launch restriction handled by the system-Node wrapper branch.
 - **Isolated data directories**: Redirecting `HOME` in tests requires at least `~/.zcode/v2/provider_config.json` (provider definitions, credentials, default model) or `session/create` will fail.
-- **Unified launch override**: `AGENT_TEAM_ZCODE_COMMAND` (or `ZCODE_AGENT_SERVER_COMMAND`) overrides the launch command across member, wake, and catalog probe paths.
+- **Unified launch override**: `AGENT_TEAM_ZCODE_COMMAND` (or `ZCODE_AGENT_SERVER_COMMAND`) overrides the launch command across controller wake and desktop verification paths.
 - **Outer harness `NODE_OPTIONS`**: Verification scripts spawned from hosts that inject file-access shims via `NODE_OPTIONS` may clear it for their own child processes.
 
-After upgrading a ZCode desktop installation, verify handshake compatibility (`session/create` / `session/setThoughtLevel`) before running full live dual-role checks so model quota is not wasted.
+After upgrading a ZCode desktop installation, verify handshake compatibility (`session/create` / `session/setThoughtLevel`) so model quota is not wasted.
 
 ## DSH Model Discovery & API Key Injection
 

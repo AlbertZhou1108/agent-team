@@ -14,7 +14,7 @@ npm start -- connect --data /your/framework-data-dir \
   --workspace /allowed/project-root
 ```
 
-This command installs or checks the Skill per [definitions.mjs](../../src/hosts/definitions.mjs): Codex, Claude Code, and WorkBuddy use copied skill directories, while DSH and ZCode use the shared `~/.agents/skills/agent-team` entry. The output includes the principal, binding, effective capabilities, Skill content hash, and a ready-to-paste `mcp.agent_team` config. Re-running with the same `--principal` and `--client` rotates credentials and backs up the previous skill directory to `.backup-*`. Unknown hosts can pass `--skill-root` or `--no-install-skill`.
+This command installs or checks the Skill per [definitions.mjs](../../src/hosts/definitions.mjs): Codex, Claude Code, and WorkBuddy (resolving `~/.workbuddy-ai` before legacy `~/.workbuddy`) use copied skill directories, while DSH and ZCode use the shared `~/.agents/skills/agent-team` entry; ZCode and WorkBuddy are controller-only integrations, while standalone Codex, Claude Code, and DSH CLIs serve as member execution hosts. The output includes the principal, binding, effective capabilities, Skill content hash, and a ready-to-paste `mcp.agent_team` config. Re-running with the same `--principal` and `--client` rotates credentials and backs up the previous skill directory to `.backup-*`. Unknown hosts can pass `--skill-root` or `--no-install-skill`.
 
 `--workspace` sets the root directory under which teams may be created. Connections allow `communication` / `read-only` / `workspace-write` by default, though each `team_create` call must still pick a policy explicitly. External controllers cannot select workspaces outside that root.
 

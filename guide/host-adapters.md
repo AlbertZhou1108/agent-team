@@ -4,36 +4,35 @@
 
 ## 内置接入
 
-当前有四个可启动的成员宿主，另有一个仅作为外部主控登记的桌面应用：
+当前执行平面与桌面主控平面显式分层（[ADR 0020](../docs/adr/0020-cli-execution-and-desktop-controller-split.md)）：只有独立 CLI（Codex / Claude / DSH）负责成员与面板助手执行；五款第三方桌面应用（Codex / Claude / DSH / ZCode / WorkBuddy AI）统一作为外部主控接入：
 
 | 宿主 | 实际形态 | 可用角色 | 主动唤醒 |
 | --- | --- | --- | --- |
-| Codex | Codex CLI 的 `app-server --stdio` | 主控、成员 | 支持 |
-| Claude Code | Claude Code CLI | 主控、成员 | 支持（CLI 会话）；Claude Desktop 应用保持收件箱拉取 |
-| DSH | DSH CLI | 主控、成员 | 支持 |
-| ZCode | ZCode 桌面应用内置 CLI | 主控、成员 | 支持 |
-| WorkBuddy | 桌面应用，外部 MCP 客户端 | 仅主控 | 不支持 |
+| Codex | Codex CLI（成员执行） / Codex Desktop（外部主控） | 主控、成员（仅 CLI） | 支持 |
+| Claude Code | Claude Code CLI（成员执行） / Claude Desktop（外部主控） | 主控、成员（仅 CLI） | 支持（CLI 会话）；Claude Desktop 应用保持收件箱拉取 |
+| DSH | DSH CLI（成员执行） / DeepSeek Harness Desktop（外部主控） | 主控、成员（仅 CLI） | 支持 |
+| ZCode | ZCode 桌面应用与内置 `app-server` | 仅主控 | 支持（主控唤醒） |
+| WorkBuddy | WorkBuddy AI / WorkBuddy 桌面应用（`~/.workbuddy-ai` / `~/.workbuddy`） | 仅主控 | 不支持（Pull-only） |
 
-前四者由成员工厂启动，能在群中担任角色并执行回合；WorkBuddy 没有成员工厂和唤醒驱动，框架不能启动或注入它，只能通过通用 MCP 主控通道参与。Codex、Claude Code CLI、DSH、ZCode 注册了主动唤醒驱动；Claude Desktop 与 WorkBuddy 保持持久收件箱拉取。
+前三者的独立 CLI 由成员工厂启动，能在群中担任角色并执行回合；ZCode 与 WorkBuddy（含 WorkBuddy AI）不作为团队成员启动，桌面应用均不注册 `*-desktop` 动态成员宿主，仅通过 MCP 控制面担任主控。Codex、Claude Code CLI、DSH 与 ZCode 注册了主动唤醒驱动；Claude Desktop 与 WorkBuddy 保持持久收件箱拉取。
 
-宿主的注册事实按宿主收敛在 [definitions.mjs](../src/hosts/definitions.mjs)：成员工厂、能力、遥测声明、主动唤醒驱动、技能目录与主控会话发现一处声明，各注册表从它派生。`session.spawn` 由是否存在成员工厂推导，`session.wake` 由是否存在唤醒驱动推导。宿主负责账号、认证、模型服务配置与额度；框架提供团队通信工具、回合上下文和请求策略，不代配宿主。
+宿主的注册事实按宿主收敛在 [drivers/index.mjs](../src/drivers/index.mjs) 与 [hosts/definitions.mjs](../src/hosts/definitions.mjs)：成员工厂、能力、遥测声明、主动唤醒驱动、技能目录与主控会话发现一处声明，各注册表从它派生。`session.spawn` 由是否存在成员工厂推导，`session.wake` 由是否存在唤醒驱动推导。宿主负责账号、认证、模型服务配置与额度；框架提供团队通信工具、回合上下文和请求策略，不代配宿主。
 
-通过 `--hosts /路径/hosts.json` 指定框架配置，例如：
+通过 `--hosts /路径/hosts.json` 指定框架配置（仅限执行宿主），例如：
 
 ```json
 {
   "hosts": {
     "codex": { "adapter": "codex" },
-    "zcode": { "adapter": "zcode" },
     "writer": { "adapter": "claude" },
     "dsh": { "adapter": "dsh" }
   }
 }
 ```
 
-别名是团队成员选择的宿主名称。`command` 可指定 CLI 绝对路径；Codex、Claude Code、ZCode 可设置框架调用所用的 `model` 与 `reasoningEffort`。这些调用参数不是修改宿主账号配置。模型选择必须来自可用目录；不静默切换模型。没有覆盖思考强度时保留宿主行为。
+别名是团队成员选择的宿主名称。`command` 可指定 CLI 绝对路径；Codex、Claude Code 可设置框架调用所用的 `model` 与 `reasoningEffort`。这些调用参数不是修改宿主账号配置。模型选择必须来自可用目录；不静默切换模型。没有覆盖思考强度时保留宿主行为。
 
-WorkBuddy 不属于可启动成员，因此不写入这份成员宿主配置；使用 `agent-team connect --host workbuddy` 登记外部主控连接。
+ZCode 与 WorkBuddy 不属于可启动成员，因此不写入这份成员宿主配置；桌面应用主控接入使用桌面集成或 `agent-team connect --host <host>` 登记外部主控连接。
 
 ## 架构分层与契约收束
 
@@ -60,13 +59,13 @@ WorkBuddy 不属于可启动成员，因此不写入这份成员宿主配置；�
 | `cancelProbe()` | 取消并收尾适配器拥有的检测进程 |
 | `listModels({ signal })` | 返回规范化模型目录，支持按宿主获取与缓存 |
 
-检测不发送模型消息。Codex 使用 app-server 初始化及目录；Claude 使用控制初始化协议；DSH 使用临时 overlay，并显式禁用任务执行器后读取目录；ZCode 完成 app-server 启动握手并列出会话。进程超时、取消、输出上限与清理集中在 [probe.mjs](../src/host-runtime/probe.mjs) 与 [transports/](../src/host-runtime/transports/)。
+检测不发送模型消息。三家 CLI 执行宿主各自走轻量探活协议：Codex 使用 app-server 初始化及目录；Claude 使用控制初始化协议；DSH 使用临时 overlay，并显式禁用任务执行器后读取目录。ZCode 与 WorkBuddy AI 为外部桌面主控，接入校验仅验证控制面 MCP 协议握手或主控会话通道，不参与成员执行与模型目录探活。进程超时、取消、输出上限与清理集中在 [probe.mjs](../src/host-runtime/probe.mjs) 与 [transports/](../src/host-runtime/transports/)。
 
 协议与宿主版本相关。检测成功不证明账号额度、线上推理或下一回合一定成功；实际宿主错误仍会反馈给用户，不自动登录、修改配置或重放业务消息。
 
 ## ZCode 桌面 app 的启动与版本适配
 
-ZCode 的主控唤醒、成员执行与模型目录探测都经 `zcode.cjs app-server --stdio`（ZCode Protocol），协议层见 [zcode/protocol.mjs](../src/drivers/zcode/protocol.mjs)（构建于 `json-rpc-stdio.mjs` 之上），启动命令解析见 [zcode/wake.mjs](../src/drivers/zcode/wake.mjs) 的 `resolveZcodeLaunch`。桌面 app 随版本升级会改变内置 CLI 的启动约束与目录布局，产品代码已内置兼容，新旧版本都可用：
+ZCode 的主控唤醒与桌面接入校验经 `zcode.cjs app-server --stdio`（ZCode Protocol），协议层见 [zcode/protocol.mjs](../src/drivers/zcode/protocol.mjs)（构建于 `json-rpc-stdio.mjs` 之上），启动命令解析见 [zcode/wake.mjs](../src/drivers/zcode/wake.mjs) 的 `resolveZcodeLaunch`。桌面 app 随版本升级会改变内置 `app-server` 的启动约束与目录布局，产品代码已内置兼容，新旧版本都可用：
 
 - **布局探测**：`detectZcodeLayout(appRoot)` 按 provider 配置位置区分两版——旧版配置在入口旁 `Resources/glm/provider/`，新版迁到 `Resources/config/provider/`。`resolveZcodeLaunch` 据此选择启动方式。
 - **旧版**：保持原样，以 Electron 二进制 + `ELECTRON_RUN_AS_NODE=1` 执行入口。
@@ -77,10 +76,10 @@ ZCode 的主控唤醒、成员执行与模型目录探测都经 `zcode.cjs app-s
 - 「无法定位 CLI ZCode Built-in Provider Config」/「当前 Session Model 不属于 Provider Registry」指向配置布局，核对 app 内 `zcode-builtin.json` 的实际位置与 `detectZcodeLayout` 的判定。
 - 「Node.js environment variables are disabled because this process is invoked by other apps」是 Electron 启动约束，新版分支已改用系统 Node 绕开。
 - **隔离数据目录**：把数据目录重定向到隔离 HOME 时，需带最小配置层（至少 `~/.zcode/v2/provider_config.json`，含 provider 定义、凭据与默认模型选择），否则会话模型不在 Provider Registry、`session/create` 会失败。验收脚本负责为各隔离 HOME 补齐；常规探测用真实 HOME，不受影响。
-- **统一启动出口**：`AGENT_TEAM_ZCODE_COMMAND`（或 `ZCODE_AGENT_SERVER_COMMAND`）可覆盖启动命令，`resolveZcodeLaunch` 的成员、唤醒、目录探测三条路径都读它，优先级高于内置布局探测。
+- **统一启动出口**：`AGENT_TEAM_ZCODE_COMMAND`（或 `ZCODE_AGENT_SERVER_COMMAND`）可覆盖启动命令，`resolveZcodeLaunch` 的主控唤醒与桌面校验路径都读它，优先级高于内置布局探测。
 - **外围环境注入**：若脚本跑在注入了文件访问 shim 的外围宿主里，`NODE_OPTIONS` 会透传给子进程、拦截本机配置读取。验收类脚本可检测并清除该注入项（仅影响自身派生子进程）。
 
-升级 ZCode 宿主版本后，建议先用不消耗额度的握手探测（启动握手 → `session/create` → `session/setThoughtLevel`）验证布局与协议兼容，再跑完整双角色验收，避免白花模型额度。
+升级 ZCode 桌面版后，建议先用不消耗额度的握手探测（启动握手 → `session/create` → `session/setThoughtLevel`）验证布局与协议兼容，避免白花模型额度。
 
 ## DSH 的模型发现与 API Key
 

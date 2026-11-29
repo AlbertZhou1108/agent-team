@@ -1,8 +1,6 @@
-// 桌面应用验证执行器(计划 §3.2):两项真实检查——主控检查(桌面会话能看见并
-// 调用 Agent Team 工具、宿主提供会话身份与工作目录)与引擎检查(内嵌引擎在
-// 框架私有的临时存储里完成一个短任务)。编排责任全部在框架:额度确认门、
-// 临时目录生命周期、超时看门狗、进程树清理、全有全无结论落库。
-// 每个应用的「怎么验」由定义表里的 verify 策略提供,宿主切片填充。
+// 桌面应用验证执行器:验证该桌面应用作为外部主控接入时工具面是否可用。
+// 编排责任全部在框架:额度确认门、临时目录生命周期、超时看门狗、进程树清理、
+// 结论落库。每个应用的「怎么验」由定义表里的 verifyController 策略提供。
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +9,7 @@ import { spawnHost, stopHost } from '../host-runtime/subprocess.mjs';
 import { detectDesktopApplications, desktopDetectionContext } from './detect.mjs';
 import { DESKTOP_DEFINITIONS } from './definitions.mjs';
 
-export const VERIFICATION_COST_NOTICE = '验证会创建两个短会话(主控检查与引擎检查),可能消耗该应用账号的少量模型额度;验证产物只写入框架私有目录。';
+export const VERIFICATION_COST_NOTICE = '验证会检查桌面主控 MCP 接入能力（部分宿主需发起一次短会话，可能消耗少量模型额度）；验证产物只写入框架私有目录。';
 
 function stopAll(children) {
   return Promise.allSettled([...children].map(child => stopHost(child)));
@@ -59,7 +57,7 @@ export async function verifyDesktopApplication(store, kind, {
     }
     return { verified: false, reason: '未检测到应用安装', application: applicationId ? externalAgg.application(store, applicationId) : null };
   }
-  if (!definition.verifyController || !definition.verifyEngine) {
+  if (!definition.verifyController) {
     externalAgg.setApplicationVerification(store, applicationId, {
       readiness: 'unavailable',
       diagnostics: { summary: '该应用的验证策略尚未提供;检测事实已登记' },
@@ -94,17 +92,14 @@ export async function verifyDesktopApplication(store, kind, {
     const controller = timedOut
       ? { ok: false, reason: '验证超时' }
       : await safeCheck(() => definition.verifyController?.(checkContext), '主控检查未提供');
-    const engine = timedOut
-      ? { ok: false, reason: '验证超时' }
-      : await safeCheck(() => definition.verifyEngine?.(checkContext), '引擎检查未提供');
-    const ok = !timedOut && controller.ok === true && engine.ok === true;
+    const ok = !timedOut && controller.ok === true;
     const pullOnly = ok && controller.wake?.available === false;
     externalAgg.setApplicationVerification(store, applicationId, {
       readiness: ok ? 'available' : 'unavailable',
       pullOnly,
       controllerState: summarizeCheck(controller, timedOut),
-      engineState: summarizeCheck(engine, timedOut),
-      diagnostics: { controller, engine, timedOut, summary: ok ? '主控与引擎检查均通过' : '验证未通过' },
+      engineState: null,
+      diagnostics: { controller, timedOut, summary: ok ? '桌面主控验证通过' : '桌面主控验证未通过' },
       fingerprint: detected.fingerprint,
       verifiedAt: now,
       lifecycleNote: definition.lifecycleNote ?? null,

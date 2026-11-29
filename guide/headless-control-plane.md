@@ -40,7 +40,7 @@ Agent Team 的核心是宿主无关、无头优先的多 Agent 协作控制面�
 - 外部宿主通过 MCP 和 Agent Team Skill 接入，不需要打开第一方客户端。当前可通过 `agent-team connect` 登记 binding 并取得 stdio MCP 配置。
 - 第一方客户端与外部宿主是并行入口。客户端可以提供更完整的观察和管理体验，但核心控制能力不能只存在于客户端。
 - Panel Agent 是第一方客户端的可选全局助手，不属于无头核心，也不是外部主控的统一抽象。
-- Codex、Claude Code、DSH、ZCode 都只是成员适配器实例；WorkBuddy 是仅主控的外部 MCP 登记。产品语义不得依赖某个宿主。
+- Codex CLI、Claude Code CLI、DSH CLI 是成员执行适配器实例；Codex Desktop、Claude Desktop、DSH Desktop、ZCode 与 WorkBuddy（含 WorkBuddy AI）是外部 MCP 主控接入。产品语义不得依赖某个宿主。
 
 ## 角色
 

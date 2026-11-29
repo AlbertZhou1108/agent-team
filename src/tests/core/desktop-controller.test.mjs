@@ -1,6 +1,6 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, realpathSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, realpathSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bus } from '../../bus.mjs';
@@ -13,9 +13,24 @@ import * as externalAgg from '../../aggregates/external-control.mjs';
 import * as teamsAgg from '../../aggregates/teams.mjs';
 import { SURFACES, surfaceFollowsConversation } from '../../hosts/definitions.mjs';
 import { installCodexDesktopIntegration } from '../../desktop/codex.mjs';
-import { detectDesktopApplications, installDesktopIntegration, DESKTOP_DEFINITIONS, claudeEngineCandidates, defaultClaudeConfigDir, desktopDetectionContext, parseWindowsMsixRegistryOutput, readAsarPackageVersion, readBundleVersion, zcodeDesktopLaunchCommand } from '../../desktop/index.mjs';
-import { DESKTOP_HOSTS_FILE, readDesktopHostSpecs, removeDesktopHostSpec, writeDesktopHostSpec } from '../../desktop/member-hosts.mjs';
-import { handleRpc, loadHosts } from '../../server.mjs';
+import {
+  detectDesktopApplications,
+  installDesktopIntegration,
+  installZcodeDesktopIntegration,
+  installWorkbuddyDesktopIntegration,
+  workbuddyDesktopVerification,
+  defaultWorkbuddyHome,
+  verifyDesktopApplication,
+  DESKTOP_DEFINITIONS,
+  claudeEngineCandidates,
+  defaultClaudeConfigDir,
+  desktopDetectionContext,
+  parseWindowsMsixRegistryOutput,
+  readAsarPackageVersion,
+  readBundleVersion,
+  zcodeDesktopLaunchCommand,
+} from '../../desktop/index.mjs';
+import { workbuddySkillDir } from '../../drivers/workbuddy/index.mjs';
 import { isolatedHomeEnv, resolveZcodeLaunch, zcodeAppPaths } from '../../drivers/zcode/wake.mjs';
 import { launchEnvironment } from '../../launcher.mjs';
 import { windowsPrivateAclArgs } from '../../private-permissions.mjs';
@@ -635,103 +650,54 @@ test('CLI 与未知连接不跟随会话目录', () => {
 });
 });
 
-describe('desktop-member-hosts', () => {
+describe('desktop-controller-integrations', () => {
 function tempDir(t, prefix) {
   const directory = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => { try { rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* 清理失败不影响结论(Windows 句柄/杀软) */ } });
   return directory;
 }
 
-test('安装 Codex 后注册桌面成员宿主,引擎走隔离 CODEX_HOME', async t => {
-  const root = tempDir(t, 'desktop-member-');
+test('Codex 与 ZCode 桌面接入无需内置引擎路径即可写入主控 MCP 配置', async t => {
+  const root = tempDir(t, 'desktop-controller-only-');
   const store = new Store(join(root, 'store'));
   t.after(() => store.close());
 
-  const result = await installCodexDesktopIntegration(store, {
-    detections: [{ kind: 'codex', found: true, applicationId: 'app-1', enginePath: '/fake/codex', engineVersion: '1.0.0' }],
-    codexHome: join(root, 'codex-home'),
+  const codexHome = join(root, 'codex-home');
+  mkdirSync(codexHome, { recursive: true });
+  writeFileSync(join(codexHome, 'config.toml'), 'model = "gpt-5"\n');
+
+  const codexResult = await installCodexDesktopIntegration(store, {
+    detections: [{ kind: 'codex', found: true, applicationId: 'app-codex', bundlePath: '/Applications/Codex.app', enginePath: null }],
+    codexHome,
     socketPath: join(root, 'bus.sock'),
   });
+  assert.equal(codexResult.memberHost, undefined, '桌面接入不再注册 *-desktop 成员宿主');
+  assert.equal(codexResult.binding.host, 'codex');
+  assert.equal(codexResult.binding.surface, 'desktop');
+  assert.equal(existsSync(join(store.directory, 'desktop-hosts.json')), false);
+  assert.match(readFileSync(join(codexHome, 'config.toml'), 'utf8'), /\[mcp_servers\.agent_team\]/);
 
-  assert.equal(result.memberHost, 'codex-desktop');
-  const spec = readDesktopHostSpecs(store.directory)['codex-desktop'];
-  assert.ok(spec, '成员宿主 spec 应已持久化');
-  assert.equal(spec.adapter, 'codex');
-  assert.equal(spec.command, '/fake/codex', '成员执行必须用桌面内嵌引擎');
-  assert.equal(spec.env.CODEX_HOME, join(store.directory, 'desktop-engines', 'codex'), '必须指向框架私有目录');
-  assert.equal(existsSync(spec.env.CODEX_HOME), true, '隔离 CODEX_HOME 必须真实存在,否则引擎直接退出');
-});
-
-test('服务启动时合并动态桌面宿主,且不影响内置宿主', async t => {
-  const root = tempDir(t, 'desktop-member-');
-  writeDesktopHostSpec(root, 'codex-desktop', { adapter: 'codex', command: '/fake/codex', env: { CODEX_HOME: join(root, 'engines') } });
-
-  const hosts = await loadHosts({ directory: root, socketPath: join(root, 'bus.sock') });
-  assert.equal(hosts.has('codex-desktop'), true);
-  assert.equal(hosts.has('codex'), true, '内置 codex 宿主仍在');
-  assert.equal(hosts.has('claude'), true);
-
-  const empty = tempDir(t, 'desktop-member-');
-  const base = await loadHosts({ directory: empty, socketPath: join(empty, 'bus.sock') });
-  assert.equal(base.has('codex-desktop'), false, '未接入时不应出现动态宿主');
-});
-
-test('动态宿主文件损坏时按空表处理,不阻塞启动', async t => {
-  const root = tempDir(t, 'desktop-member-');
-  writeFileSync(join(root, DESKTOP_HOSTS_FILE), '{ not json');
-
-  assert.deepEqual(readDesktopHostSpecs(root), {});
-  const hosts = await loadHosts({ directory: root, socketPath: join(root, 'bus.sock') });
-  assert.equal(hosts.has('codex-desktop'), false);
-  assert.equal(hosts.has('codex'), true);
-});
-
-test('移除动态宿主是幂等空操作', async t => {
-  const root = tempDir(t, 'desktop-member-');
-  writeDesktopHostSpec(root, 'codex-desktop', { adapter: 'codex' });
-  removeDesktopHostSpec(root, 'codex-desktop');
-  assert.deepEqual(readDesktopHostSpecs(root), {});
-  assert.deepEqual(removeDesktopHostSpec(root, 'missing'), {}, '不存在的宿主不应报错');
-});
-
-// --- 运行期热同步:安装/移除后 bus.hosts 立即可派单,无需重启服务 ----------------
-
-// 用临时假 bundle 走真实检测入口:既注册桌面应用行(移除的前置事实),
-// 又产出安装所需的 detections,三平台结果一致。
-async function detectFakeZcode(store, root) {
-  const bundlePath = join(root, 'ZCode.app');
-  const enginePath = join(bundlePath, 'Contents', 'Resources', 'glm', 'zcode.cjs');
-  mkdirSync(join(bundlePath, 'Contents', 'Resources', 'glm'), { recursive: true });
-  writeFileSync(enginePath, '');
-  const definitions = new Map([['zcode', {
-    label: 'ZCode',
-    bundleCandidates: ({ applicationsRoot }) => [join(applicationsRoot, 'ZCode.app')],
-    engineCandidates: () => [{ path: enginePath, version: '1.0.0' }],
-  }]]);
-  return detectDesktopApplications(store, {
-    definitions,
-    context: { platform: 'darwin', applicationsRoot: root, supportRoot: root },
-    readBundleVersion: async () => '1.0.0',
+  const zcodeHome = join(root, 'zcode-home');
+  const zcodeResult = await installZcodeDesktopIntegration(store, {
+    detections: [{ kind: 'zcode', found: true, applicationId: 'app-zcode', bundlePath: '/Applications/ZCode.app', enginePath: null }],
+    zcodeHome,
+    socketPath: join(root, 'bus.sock'),
   });
-}
+  assert.equal(zcodeResult.memberHost, undefined, 'ZCode 桌面接入仅作主控');
+  assert.equal(zcodeResult.binding.host, 'zcode');
+  assert.equal(zcodeResult.binding.surface, 'desktop');
+  const zcodeConfig = JSON.parse(readFileSync(join(zcodeHome, 'cli', 'config.json'), 'utf8'));
+  assert.ok(zcodeConfig.mcp?.servers?.agent_team?.command);
+});
 
-async function installRuntimeZcode(server, root) {
-  const detections = await detectFakeZcode(server.bus.store, root);
-  return installDesktopIntegration(server.bus.store, 'zcode', {
-    detections,
-    socketPath: server.socketPath,
-    zcodeHome: join(root, 'zcode-home'),
-  });
-}
-
-test('统一安装入口按 kind 分发四家桌面集成,未知类型标记 400', async t => {
+test('统一安装入口按 kind 分发五家桌面集成，未知类型标记 400', async t => {
   const { bus, directory } = await serverScenario(t, {});
   await assert.rejects(installDesktopIntegration(bus.store, 'wechat', { detections: [] }), error => {
     assert.equal(error.message, '暂不支持安装桌面集成: wechat');
     assert.equal(error.status, 400);
     return true;
   });
-  for (const kind of ['codex', 'dsh', 'claude', 'zcode']) {
+  for (const kind of ['codex', 'dsh', 'claude', 'zcode', 'workbuddy']) {
     await assert.rejects(
       installDesktopIntegration(bus.store, kind, { detections: [], socketPath: join(directory, 'bus.sock') }),
       /未检测到/,
@@ -740,65 +706,118 @@ test('统一安装入口按 kind 分发四家桌面集成,未知类型标记 400
   }
 });
 
-test('运行期安装桌面集成后热同步成员宿主,注入宿主不被接管', async t => {
-  const injected = fakeHost();
-  const { server, bus, directory } = await serverScenario(t, { hosts: new Map([['injected', injected]]) });
-  assert.equal(bus.hosts.has('zcode-desktop'), false, '未安装时不应出现动态宿主');
+test('WorkBuddy / WorkBuddy AI 路径解析、MCP 合并安装与零额度校验闭环', async t => {
+  const root = tempDir(t, 'wb-desktop-');
+  const fakeHomeAi = join(root, 'home-ai');
+  const fakeHomeLegacy = join(root, 'home-legacy');
+  mkdirSync(join(fakeHomeAi, '.workbuddy-ai'), { recursive: true });
+  mkdirSync(join(fakeHomeLegacy, '.workbuddy'), { recursive: true });
 
-  const result = await installRuntimeZcode(server, directory);
-  assert.equal(result.memberHost, 'zcode-desktop');
-  assert.equal(bus.hosts.has('zcode-desktop'), false, '安装只落盘 spec,宿主由热同步注册');
+  assert.equal(defaultWorkbuddyHome({ home: fakeHomeAi }), join(fakeHomeAi, '.workbuddy-ai'));
+  assert.equal(defaultWorkbuddyHome({ home: fakeHomeLegacy }), join(fakeHomeLegacy, '.workbuddy'));
+  assert.equal(defaultWorkbuddyHome({ home: fakeHomeLegacy, bundlePath: '/Applications/WorkBuddy AI.app' }), join(fakeHomeLegacy, '.workbuddy-ai'));
+  assert.equal(workbuddySkillDir(fakeHomeAi), join(fakeHomeAi, '.workbuddy-ai', 'skills', 'agent-team'));
+  assert.equal(workbuddySkillDir(fakeHomeLegacy), join(fakeHomeLegacy, '.workbuddy', 'skills', 'agent-team'));
 
-  await bus.syncDesktopHosts();
-  assert.equal(bus.hosts.has('zcode-desktop'), true, '运行期同步后成员宿主应可派单,无需重启');
-  assert.equal(bus.hosts.get('injected'), injected, '调用方注入的宿主不得被替换');
-});
+  const appsRoot = join(root, 'Applications');
+  mkdirSync(join(appsRoot, 'WorkBuddy.app', 'Contents'), { recursive: true });
+  writeFileSync(
+    join(appsRoot, 'WorkBuddy.app', 'Contents', 'Info.plist'),
+    '<?xml version="1.0"?><plist><dict><key>CFBundleShortVersionString</key><string>5.11.3</string></dict></plist>',
+  );
+  mkdirSync(join(appsRoot, 'WorkBuddy AI.app', 'Contents'), { recursive: true });
+  writeFileSync(
+    join(appsRoot, 'WorkBuddy AI.app', 'Contents', 'Info.plist'),
+    '<?xml version="1.0"?><plist><dict><key>CFBundleShortVersionString</key><string>5.11.7</string></dict></plist>',
+  );
 
-test('动态宿主 spec 更新或 RPC 移除经热同步替换并关闭旧实例', async t => {
-  const injected = fakeHost();
-  const { server, bus, directory } = await serverScenario(t, { hosts: new Map([['injected', injected]]) });
-  await installRuntimeZcode(server, directory);
-  await bus.syncDesktopHosts();
-  const first = bus.hosts.get('zcode-desktop');
-  let firstClosed = false;
-  const firstClose = first.close;
-  first.close = async () => { firstClosed = true; await firstClose?.call(first); };
-
-  writeDesktopHostSpec(directory, 'zcode-desktop', { adapter: 'zcode', command: join('/fake/ZCode2.app', 'Contents', 'MacOS', 'ZCode') });
-  await bus.syncDesktopHosts();
-  const second = bus.hosts.get('zcode-desktop');
-  assert.notEqual(second, first, 'spec 更新应实例化新宿主');
-  assert.equal(firstClosed, true, '旧宿主必须关闭');
-  assert.equal(bus.hosts.get('injected'), injected, '注入宿主在更新时保留');
-
-  let secondClosed = false;
-  const secondClose = second.close;
-  second.close = async () => { secondClosed = true; await secondClose?.call(second); };
-  await handleRpc(bus, { op: 'desktop_remove', kind: 'zcode' });
-  assert.equal(bus.hosts.has('zcode-desktop'), false, 'RPC 移除后动态宿主立即摘除');
-  assert.equal(secondClosed, true, 'RPC 移除必须关闭宿主');
-  assert.equal(bus.hosts.get('injected'), injected, '注入宿主在移除时保留');
-});
-
-test('HTTP 移除桌面应用后热同步关闭并摘除动态宿主', async t => {
-  const injected = fakeHost();
-  const { server, bus, directory, url } = await serverScenario(t, { hosts: new Map([['injected', injected]]) });
-  await installRuntimeZcode(server, directory);
-  await bus.syncDesktopHosts();
-  const host = bus.hosts.get('zcode-desktop');
-  let closed = false;
-  const originalClose = host.close;
-  host.close = async () => { closed = true; await originalClose?.call(host); };
-
-  const response = await fetch(new URL('/api/desktop/remove', url), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: url.slice(0, -1) },
-    body: JSON.stringify({ kind: 'zcode' }),
+  const { server, bus } = await serverScenario(t, {});
+  const detections = await detectDesktopApplications(bus.store, {
+    definitions: DESKTOP_DEFINITIONS,
+    context: desktopDetectionContext({ platform: 'darwin', applicationsRoots: [appsRoot], supportRoots: [root] }),
   });
-  assert.equal(response.status, 200);
-  assert.equal(bus.hosts.has('zcode-desktop'), false, 'HTTP 移除后动态宿主立即摘除');
-  assert.equal(closed, true, 'HTTP 移除必须关闭宿主');
-  assert.equal(bus.hosts.get('injected'), injected, '注入宿主在 HTTP 移除时保留');
+  const wbDetected = detections.find(item => item.kind === 'workbuddy');
+  assert.equal(wbDetected.found, true);
+  assert.equal(wbDetected.bundlePath, join(appsRoot, 'WorkBuddy AI.app'), 'WorkBuddy AI.app 应优先于旧版 WorkBuddy.app');
+  assert.equal(wbDetected.bundleVersion, '5.11.7');
+  assert.equal(wbDetected.enginePath, null);
+
+  const wbHome = join(fakeHomeAi, '.workbuddy-ai');
+  writeFileSync(join(wbHome, 'mcp.json'), JSON.stringify({ mcpServers: { existing_tool: { command: 'echo' } } }));
+
+  const installed = await installWorkbuddyDesktopIntegration(bus.store, {
+    detections,
+    workbuddyHome: wbHome,
+    socketPath: server.socketPath,
+  });
+  assert.equal(installed.binding.host, 'workbuddy');
+  assert.equal(installed.binding.surface, 'desktop');
+  assert.ok(installed.backupPath && existsSync(installed.backupPath));
+  const written = JSON.parse(readFileSync(join(wbHome, 'mcp.json'), 'utf8'));
+  assert.deepEqual(written.mcpServers.existing_tool, { command: 'echo' });
+  assert.equal(written.mcpServers.agent_team.env.AGENT_TEAM_CONTROL_PROTOCOL, '1');
+
+  const customDefinitions = new Map(DESKTOP_DEFINITIONS);
+  customDefinitions.set('workbuddy', {
+    ...DESKTOP_DEFINITIONS.get('workbuddy'),
+    ...workbuddyDesktopVerification({ workbuddyHome: wbHome }),
+  });
+  const verification = await verifyDesktopApplication(bus.store, 'workbuddy', {
+    confirmed: true,
+    definitions: customDefinitions,
+    context: desktopDetectionContext({ platform: 'darwin', applicationsRoots: [appsRoot], supportRoots: [root] }),
+    socketPath: server.socketPath,
+  });
+  assert.equal(verification.verified, true);
+  assert.equal(verification.application.readiness, 'available');
+  assert.equal(verification.application.pull_only, 1);
+  assert.equal(verification.application.engine_state, null);
+
+  // 边界防护：非对象 mcp.json / 非法 mcpServers 不覆盖配置且不轮换已有激活凭据；
+  // 空白 mcp.json 与非字符串 command 回退临时探测身份而非崩溃。
+  const beforeRow = bus.store.get("SELECT key_hash FROM external_client_bindings WHERE host='workbuddy' AND binding_kind='activation'");
+  const badHome = join(root, 'bad-wb-home');
+  mkdirSync(badHome, { recursive: true });
+  for (const raw of ['null', '[]', '"str"', '{"mcpServers":[]}']) {
+    writeFileSync(join(badHome, 'mcp.json'), raw);
+    await assert.rejects(
+      installWorkbuddyDesktopIntegration(bus.store, { detections, workbuddyHome: badHome, socketPath: server.socketPath }),
+      /格式异常/,
+    );
+  }
+  const afterRow = bus.store.get("SELECT key_hash FROM external_client_bindings WHERE host='workbuddy' AND binding_kind='activation'");
+  assert.equal(afterRow.key_hash, beforeRow.key_hash, 'mcp.json 校验失败时不得提前轮换数据库凭据');
+
+  writeFileSync(join(badHome, 'mcp.json'), '   \n');
+  const wsStrategy = workbuddyDesktopVerification({ workbuddyHome: badHome });
+  const wsRes = await wsStrategy.verifyController({
+    store: bus.store,
+    detection: wbDetected,
+    socketPath: server.socketPath,
+    spawnTracked: (command, args, opts) => {
+      const child = spawnHost(command, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+      t.after(() => { try { child.kill(); } catch { /* ignore */ } });
+      return child;
+    },
+    timeoutMs: 15_000,
+  });
+  assert.equal(wsRes.ok, true, '空白 mcp.json 应回退临时探测身份并通过校验');
+
+  writeFileSync(join(badHome, 'mcp.json'), JSON.stringify({
+    mcpServers: { agent_team: { command: 123, args: ['--socket', server.socketPath] } },
+  }));
+  const badCmdRes = await wsStrategy.verifyController({
+    store: bus.store,
+    detection: wbDetected,
+    socketPath: server.socketPath,
+    spawnTracked: (command, args, opts) => {
+      const child = spawnHost(command, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+      t.after(() => { try { child.kill(); } catch { /* ignore */ } });
+      return child;
+    },
+    timeoutMs: 15_000,
+  });
+  assert.equal(badCmdRes.ok, true, '非字符串 command 应忽略并回退临时探测身份');
 });
 });
 

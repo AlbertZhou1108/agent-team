@@ -79,7 +79,6 @@ export async function installDshDesktopIntegration(store, {
 // --- 验证策略(真实运行消耗模型额度;由额度确认门保护) -----------------------
 
 const CONTROLLER_CHECK_PROMPT = '你是 Agent Team 桌面接入验证会话。调用一次 control_protocol 工具,把返回 JSON 里的 version 数字原样写在最终回复里,不要做其他事情。';
-const ENGINE_CHECK_PROMPT = '只回复两个字符:OK';
 
 /** 最小 DSH 补丁:会话与存储落框架私有目录,沙箱只读,审批关闭。 */
 function dshVerificationPatch({ workspace, mcp = null } = {}) {
@@ -149,22 +148,9 @@ function extractDshFailure(output) {
 
 export function dshDesktopVerification({ credentialsPath, baseEnv = process.env } = {}) {
   // DSH headless 禁用凭据服务,key 只能从启动环境注入。与宿主适配器同源:
-  // 优先沿用当前环境,否则从 ~/.dsh/.credentials.yaml 补齐。缺了这一步,
-  // 验证回合会以 MISSING_CREDENTIAL 失败,把可用的应用误判为不可用。
+  // 优先沿用当前环境,否则从 ~/.dsh/.credentials.yaml 补齐。
   const engineEnv = () => dshProcessEnv(baseEnv, credentialsPath);
   return {
-    async verifyEngine({ workspace, detection, spawnTracked, timeoutMs }) {
-      const output = await runDshHeadlessTurn({
-        enginePath: detection.enginePath,
-        workspace,
-        spawnTracked,
-        timeoutMs,
-        patch: dshVerificationPatch({ workspace }),
-        prompt: ENGINE_CHECK_PROMPT,
-        env: engineEnv(),
-      });
-      return { ok: /ok/i.test(output), detail: '内嵌引擎完成短任务' };
-    },
     async verifyController({ store, workspace, detection, spawnTracked, socketPath, timeoutMs }) {
       if (!socketPath) return { ok: false, reason: '总线 socket 不可用,无法配置验证 MCP' };
       const temp = createExternalIdentity(store, {
@@ -180,7 +166,7 @@ export function dshDesktopVerification({ credentialsPath, baseEnv = process.env 
       });
       try {
         const output = await runDshHeadlessTurn({
-          enginePath: detection.enginePath,
+          enginePath: detection.enginePath || 'dsh',
           workspace,
           spawnTracked,
           timeoutMs,

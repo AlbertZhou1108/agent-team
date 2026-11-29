@@ -1,12 +1,12 @@
 // 桌面应用的安装/停用/启用/移除入口:统一按 kind 定位最新桌面安装行。
 import * as externalAgg from '../aggregates/external-control.mjs';
 import { desktopApplicationStatus } from './status.mjs';
-import { removeDesktopHostSpec } from './member-hosts.mjs';
 import { detectDesktopApplications } from './detect.mjs';
 import { installCodexDesktopIntegration } from './codex.mjs';
 import { installDshDesktopIntegration } from './dsh.mjs';
 import { installClaudeDesktopIntegration } from './claude.mjs';
 import { installZcodeDesktopIntegration } from './zcode.mjs';
+import { installWorkbuddyDesktopIntegration } from './workbuddy.mjs';
 
 function requireApplication(store, kind) {
   const row = externalAgg.applicationForKind(store, kind);
@@ -32,12 +32,13 @@ export function enableDesktopApplication(store, kind) {
   return statusFor(store, kind);
 }
 
-/** 四家桌面集成的安装入口:kind 决定真实安装函数,能力差异由各垂直切片自述。 */
+/** 五家桌面集成的安装入口:kind 决定真实安装函数,能力差异由各垂直切片自述。 */
 const DESKTOP_INSTALLERS = new Map([
   ['codex', installCodexDesktopIntegration],
   ['dsh', installDshDesktopIntegration],
   ['claude', installClaudeDesktopIntegration],
   ['zcode', installZcodeDesktopIntegration],
+  ['workbuddy', installWorkbuddyDesktopIntegration],
 ]);
 
 /**
@@ -60,7 +61,5 @@ export async function installDesktopIntegration(store, kind, { detections, socke
 export function removeDesktopApplication(store, kind) {
   const row = requireApplication(store, kind);
   externalAgg.removeApplication(store, row.id);
-  // 同时摘掉该应用动态注册的成员宿主,避免引擎已卸载后仍被派单。
-  removeDesktopHostSpec(store.directory, `${kind}-desktop`);
   return statusFor(store, kind);
 }

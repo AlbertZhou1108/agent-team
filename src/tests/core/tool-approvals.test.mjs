@@ -7,7 +7,6 @@ import { startServer } from '../../server.mjs';
 import { createCodexHost } from '../../drivers/codex/index.mjs';
 import { createClaudeHost } from '../../drivers/claude/index.mjs';
 import { createDshHost } from '../../drivers/dsh/index.mjs';
-import { createZcodeHost } from '../../drivers/zcode/index.mjs';
 import { claudeExecutionConfig, executionPolicy } from '../../hosts/policies.mjs';
 import { HOST_DEFINITIONS } from '../../hosts/definitions.mjs';
 import { createTestGroup } from '../support/fixture.mjs';
@@ -22,14 +21,13 @@ async function until(fn, timeoutMs = 4000) {
 }
 
 describe('tool-approvals', () => {
-  test('hosts honestly declare toolApprovalSupported and DSH/ZCode remain auto even when group asks', async t => {
+  test('hosts honestly declare toolApprovalSupported and DSH remains auto even when group asks', async t => {
     const directory = mkdtempSync(join(tmpdir(), 'hosts-approval-caps-'));
     const fakeStatus = { async checkStatus() { return { status: 'available' }; } };
     const hosts = new Map([
       ['codex', { ...createCodexHost({ command: 'codex' }), ...fakeStatus }],
       ['claude', { ...createClaudeHost({ directory, socketPath: join(directory, 'bus.sock'), command: 'claude' }), ...fakeStatus }],
       ['dsh', { ...createDshHost({ directory, socketPath: join(directory, 'bus.sock'), command: 'dsh' }), ...fakeStatus }],
-      ['zcode', { ...createZcodeHost({ directory, socketPath: join(directory, 'bus.sock'), command: 'zcode' }), ...fakeStatus }],
     ]);
     const server = await startServer({ directory, hosts });
     t.after(async () => {
@@ -48,10 +46,9 @@ describe('tool-approvals', () => {
     assert.equal(byName.claude.capabilities.toolApprovalSupported, true);
     assert.equal(byName.dsh.capabilities.toolApprovalSupported, false);
     assert.match(byName.dsh.capabilities.toolApprovalReason, /静态执行策略/);
-    assert.equal(byName.zcode.capabilities.toolApprovalSupported, false);
-    assert.match(byName.zcode.capabilities.toolApprovalReason, /静态执行策略/);
+    assert.equal(byName.zcode, undefined);
 
-    // 组设为 ask 时：codex/claude 成员继承生效为 ask，dsh/zcode 诚实保持 auto。
+    // 组设为 ask 时：codex/claude 成员继承生效为 ask，dsh 诚实保持 auto。
     const group = createTestGroup(server.bus, {
       name: 'approval-caps',
       workspace: directory,
@@ -60,7 +57,6 @@ describe('tool-approvals', () => {
       members: [
         { name: 'ClaudeDev', host: 'claude' },
         { name: 'DshDev', host: 'dsh' },
-        { name: 'ZcodeDev', host: 'zcode' },
       ],
     });
     const modeRes = await fetch(new URL(`/api/teams/${group.id}/approval-mode`, server.url), {
@@ -79,8 +75,6 @@ describe('tool-approvals', () => {
     assert.equal(memberByName.ClaudeDev.capabilityCard.approval.mode, 'ask');
     assert.equal(memberByName.DshDev.capabilityCard.approval.supported, false);
     assert.equal(memberByName.DshDev.capabilityCard.approval.mode, 'auto');
-    assert.equal(memberByName.ZcodeDev.capabilityCard.approval.supported, false);
-    assert.equal(memberByName.ZcodeDev.capabilityCard.approval.mode, 'auto');
   });
 
   test('Codex on-request approval enforces allow_once, allow_session safety & workspace bounds, deny, zero receipts, and reset-session clear', async t => {

@@ -11,8 +11,8 @@ The browser and Electron desktop window share the same `web/dist` frontend; the 
   <img alt="Agent Team Overview: Local Multi-Agent Collaboration Bus" src="../../assets/architecture/en/overview-light.png">
 </picture>
 
-- Program binaries and user data stay separate. Model authentication and execution run inside independent host CLI subprocesses rather than inside the service process memory; host calls may reach external model providers, so "local" does not mean fully offline.
-- ZCode is a built-in CLI bundled with the ZCode desktop app; WorkBuddy is an external MCP controller that never spawns as a team member. Agent Team's own Electron desktop window is only a first-party panel entry point (`loadURL(instance.url)`), not a model host.
+- Program binaries and user data stay separate. Model authentication and member/panel turn execution run strictly inside standalone host CLI subprocesses (`codex`, `claude`, `dsh`) rather than inside the service process memory; host calls may reach external model providers, so "local" does not mean fully offline.
+- Codex, Claude, DSH, ZCode, and WorkBuddy (including WorkBuddy AI) desktop apps operate strictly as external controllers rather than spawned `*-desktop` member execution hosts ([ADR 0020](../../docs/adr/0020-cli-execution-and-desktop-controller-split.md)). Agent Team's own Electron desktop window is only a first-party panel entry point (`loadURL(instance.url)`), not a model host.
 
 ## Startup, Single-Instance & Three Entry Points
 

@@ -1,7 +1,7 @@
 import { DEFAULT_USER_MODEL_RULES } from '../model-policy.mjs';
 
 // 数据目录的 schema 版本；迁移按版本逐级执行，过新版本拒绝打开。
-export const SCHEMA_VERSION = 29;
+export const SCHEMA_VERSION = 30;
 
 // 团队历史名称的规范化键：NFKC + trim + 小写；种子与 Collaboration 共用同一实现。
 export function roleNameKey(name) {
@@ -22,7 +22,7 @@ CREATE TABLE conversation_session_meta(conversation_id TEXT NOT NULL REFERENCES 
 CREATE TABLE conversations(id TEXT PRIMARY KEY,group_id TEXT REFERENCES groups(id) ON DELETE CASCADE,member_id TEXT REFERENCES members(id) ON DELETE CASCADE,panel_agent_id TEXT REFERENCES panel_agents(id) ON DELETE CASCADE,context TEXT NOT NULL,peer TEXT,session TEXT,policy_signature TEXT,key TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL,CHECK((member_id IS NULL)!=(panel_agent_id IS NULL)));
 CREATE TABLE desktop_applications(
           id TEXT PRIMARY KEY,
-          kind TEXT NOT NULL CHECK(kind IN ('codex','dsh','claude','zcode')),
+          kind TEXT NOT NULL CHECK(kind IN ('codex','dsh','claude','zcode','workbuddy')),
           surface TEXT NOT NULL DEFAULT 'desktop' CHECK(surface IN ('cli','desktop')),
           install_path TEXT,
           engine_path TEXT,

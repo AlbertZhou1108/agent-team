@@ -1,6 +1,14 @@
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { normalizeRuntimeCapabilitySpec } from '../../host-core/capabilities.mjs';
+
+/** WorkBuddy AI（5.11.7+）使用 ~/.workbuddy-ai，旧版 WorkBuddy 使用 ~/.workbuddy。 */
+export function workbuddySkillDir(home = homedir()) {
+  return existsSync(join(home, '.workbuddy-ai'))
+    ? join(home, '.workbuddy-ai', 'skills', 'agent-team')
+    : join(home, '.workbuddy', 'skills', 'agent-team');
+}
 
 /**
  * 桌面应用类主控（WorkBuddy）：框架不启动它，也没有注入接口，所以只声明
@@ -32,10 +40,11 @@ export const WORKBUDDY_RUNTIME_CAPABILITY_SPEC = normalizeRuntimeCapabilitySpec(
 export const workbuddyDriver = Object.freeze({
   id: 'workbuddy',
   displayName: 'WorkBuddy',
+  desktopConversationIdentity: 'app',
   capabilities: WORKBUDDY_CAPABILITIES,
   traits: Object.freeze({}),
   approvalSupported: false,
   approvalReason: WORKBUDDY_APPROVAL_REASON,
   runtimeCapabilitySpec: WORKBUDDY_RUNTIME_CAPABILITY_SPEC,
-  skill: { mode: 'copy', dir: home => join(home ?? homedir(), '.workbuddy', 'skills', 'agent-team') },
+  skill: { mode: 'copy', dir: home => workbuddySkillDir(home ?? homedir()) },
 });

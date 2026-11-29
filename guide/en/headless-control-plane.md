@@ -38,7 +38,7 @@ Agent Team is a host-agnostic, headless-first multi-agent collaboration control 
 - External hosts integrate via MCP and the Agent Team Skill without requiring the first-party client (`agent-team connect` registers bindings and prints stdio MCP config).
 - First-party clients and external hosts are parallel entry points; core control capabilities must never exist only inside the UI client.
 - Panel Agent is an optional global assistant for the first-party client—not part of the headless core and not an abstraction for external controllers.
-- Codex, Claude Code, DSH, and ZCode are member adapter implementations; WorkBuddy is a controller-only MCP registration. Product semantics must not depend on any single host.
+- Codex CLI, Claude Code CLI, and DSH CLI are member execution adapter implementations; Codex Desktop, Claude Desktop, DSH Desktop, ZCode, and WorkBuddy (including WorkBuddy AI) integrate strictly as external MCP controllers. Product semantics must not depend on any single host.
 
 ## Roles
 

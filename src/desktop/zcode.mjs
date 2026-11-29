@@ -19,7 +19,6 @@ import { createExternalIdentity } from '../control-plane.mjs';
 import { nodeRunner } from '../runtime.mjs';
 import { disableBinding } from '../aggregates/external-control.mjs';
 import { restrictPrivateFile } from '../private-permissions.mjs';
-import { writeDesktopHostSpec } from './member-hosts.mjs';
 import { CONTROL_MCP_NAME, desktopControlMcpSpec } from './mcp-spec.mjs';
 import { createZcodeProtocol, headlessInteractionReply } from '../drivers/zcode/protocol.mjs';
 import { isolatedHomeEnv, resolveZcodeLaunch } from '../drivers/zcode/wake.mjs';
@@ -41,24 +40,6 @@ export function zcodeDesktopLaunchCommand(bundlePath, platform = process.platfor
 }
 
 /**
- * 桌面内嵌引擎作为成员执行器的宿主规格:command 指向桌面 Electron 二进制,
- * resolveZcodeLaunch 按布局选择启动方式;成员会话与用户可见桌面聊天历史的
- * 隔离由 zcode 适配器的 per-endpoint HOME 机制保证。
- * 由接入安装或面板把它合并进服务宿主配置(hosts.json)。
- */
-export function zcodeDesktopMemberHostSpec({ bundlePath, dataDirectory, hostName = 'zcode-desktop' } = {}) {
-  if (!bundlePath) throw new Error('桌面引擎成员需要桌面应用 bundle 路径');
-  if (!dataDirectory) throw new Error('桌面引擎成员需要框架数据目录');
-  return {
-    hostName,
-    spec: {
-      adapter: 'zcode',
-      command: zcodeDesktopLaunchCommand(bundlePath),
-    },
-  };
-}
-
-/**
  * 安装 ZCode Desktop 集成:检测应用 → 建激活连接 → 备份并合并写入
  * ~/.zcode/cli/config.json 的 mcp.servers.agent_team(其余键与 server 原样保留)。
  * key 只写入宿主配置(0600),不出现在返回值里。
@@ -75,7 +56,6 @@ export async function installZcodeDesktopIntegration(store, {
   if (!socketPath) throw new Error('桌面接入安装需要总线 socket 路径');
   const detected = detections?.find?.(item => item.kind === 'zcode' && item.found);
   if (!detected) throw new Error('未检测到 ZCode Desktop 安装;请先安装桌面应用再接入');
-  if (!detected.enginePath) throw new Error('ZCode Desktop 未提供内嵌执行引擎;无法完成桌面接入');
 
   // 激活连接的声明能力:桌面会话可收发、可观察、可唤醒、可询问用户。
   // workspaceRoots 以用户主目录为上界;真实工作目录由会话 cwd 跟随(ADR 0012)。
@@ -126,10 +106,6 @@ export async function installZcodeDesktopIntegration(store, {
   }
   writeFileSync(configPath, `${JSON.stringify(parsed, null, 2)}\n`, { mode: 0o600 });
 
-  // 成员宿主:内嵌引擎在框架私有目录跑成员回合,不写用户可见聊天历史。
-  const member = zcodeDesktopMemberHostSpec({ bundlePath: detected.bundlePath, dataDirectory: store.directory });
-  writeDesktopHostSpec(store.directory, member.hostName, member.spec);
-
   return {
     applicationId: detected.applicationId,
     binding: {
@@ -140,13 +116,10 @@ export async function installZcodeDesktopIntegration(store, {
       host: identity.binding.host,
     },
     configPath,
-    memberHost: member.hostName,
     socketPath,
     backupPath,
     backupHash,
     replacedUserEntry,
-    enginePath: detected.enginePath,
-    engineVersion: detected.engineVersion,
     limitations: [
       '桌面 MCP 子进程没有会话身份通道:桌面会话经 Skill 自行 bind-session 绑定;并发桌面会话共享最近绑定(后绑定者赢)。',
       '账号套餐模型(如 account:* 命名空间,鉴权依赖应用登录态)在无头唤醒进程无法物化,主动唤醒将如实降级为手动拉取;API-key 模型(个人 provider 配置)可完整唤醒。',
@@ -158,7 +131,6 @@ export async function installZcodeDesktopIntegration(store, {
 // --- 验证策略(真实运行消耗模型额度;由额度确认门保护) -----------------------
 
 const CONTROLLER_CHECK_PROMPT = '你是 Agent Team 桌面接入验证会话。调用一次 control_protocol 工具,把返回 JSON 里的 version 数字原样写在最终回复里,不要做其他事情。';
-const ENGINE_CHECK_PROMPT = '只回复两个字符:OK';
 
 function withTimeout(promise, timeoutMs, message) {
   return new Promise((resolve, reject) => {
@@ -277,19 +249,6 @@ export function zcodeDesktopVerification({ resolveLaunch = resolveZcodeLaunch } 
       } finally {
         disableBinding(store, temp.binding.id);
       }
-    },
-    async verifyEngine({ workspace, detection, spawnTracked, timeoutMs }) {
-      const output = await runZcodeVerifyTurn({
-        workspace,
-        bundlePath: detection.bundlePath,
-        spawnTracked,
-        timeoutMs,
-        home: join(workspace, 'zcode-verify-engine-home'),
-        mcpSpec: null,
-        prompt: ENGINE_CHECK_PROMPT,
-        resolveLaunch,
-      });
-      return { ok: /ok/i.test(output), detail: '内嵌引擎完成短任务' };
     },
   };
 }
